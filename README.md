@@ -2,6 +2,14 @@
 
 ![郑大助手 ZzuCampus Banner](docs/screenshots/banner.png)
 
+<p align="center">
+  <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
+  <img src="https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
+  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20M3-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <a href="https://github.com/anchend/zzu-campus-helper/stargazers"><img src="https://img.shields.io/github/stars/anchend/zzu-campus-helper?style=flat&color=9B1B30" alt="GitHub Stars" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
+</p>
+
 > **非官方声明**：本项目为学生个人开发与维护的开源 Android 应用，仅用于学习交流与校园日常辅助，与郑州大学官方无任何隶属或合作关系。
 
 一款面向郑州大学（主校区）学生的现代化校园助手 Android 应用，采用 **Kotlin + Jetpack Compose + Material 3** 构建，数据完全存储在本地设备，无需依赖自有后端服务。
@@ -68,8 +76,8 @@
 ### 克隆并运行
 
 ```bash
-git clone https://github.com/anchend/zzu-campus-helper-.git
-cd zzu-campus-helper-
+git clone https://github.com/anchend/zzu-campus-helper.git
+cd zzu-campus-helper
 
 # 运行单元测试
 ./gradlew testDebugUnitTest
@@ -118,6 +126,14 @@ app/src/
    - 教务导入功能仅在用户自主打开并登录后，于本地解析当前页面数据以辅助录入课表/成绩；请合理使用并遵守学校信息系统管理规定。
    - 周边店铺查询默认使用公开的 OpenStreetMap Overpass API，高德 Web 服务接口需用户自行申请并填写个人 API Key，不会在源码中内置任何第三方密钥。
 3. **数据准确性**：内置食堂窗口、价格、作息时间及绩点换算规则仅供参考，具体请以学校教务处最新通知与实际情况为准。
+
+## 反馈与共建
+
+如果你也是郑州大学同学或 Android 开发者，欢迎通过以下方式一起完善本项目：
+
+- 觉得好用欢迎点一颗 **Star ⭐** 支持一下；
+- 教务导入适配问题、Bug 反馈或功能建议，欢迎提交 [Issue](https://github.com/anchend/zzu-campus-helper/issues)；
+- 欢迎提 Pull Request 补充更多食堂宝藏窗口或周边好店！
 
 ## 开源协议
 
