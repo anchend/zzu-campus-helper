@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
   <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20M3-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <a href="https://github.com/anchend/zzu-campus-helper/releases/latest"><img src="https://img.shields.io/github/v/release/anchend/zzu-campus-helper?color=0F6B75&label=Release" alt="Latest Release" /></a>
   <a href="https://github.com/anchend/zzu-campus-helper/stargazers"><img src="https://img.shields.io/github/stars/anchend/zzu-campus-helper?style=flat&color=9B1B30" alt="GitHub Stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
 </p>
@@ -66,6 +67,12 @@
 - **架构与持久化**：ViewModel + StateFlow + `kotlinx.serialization` 本地 JSON 持久化
 - **构建工具**：Android Gradle Plugin `9.0.1` + Version Catalog (`gradle/libs.versions.toml`)
 - **测试**：JUnit 4 + `kotlinx-coroutines-test`
+
+## 下载与安装
+
+前往 [**Releases 页面**](https://github.com/anchend/zzu-campus-helper/releases/latest) 下载最新版本的 `ZzuCampus-v1.0.0.apk`，支持 **Android 8.0 及以上**设备直接安装。
+
+> 如系统提示“未知来源应用”，请在系统安装提示中选择允许安装（本项目完全开源、无广告、不联网上传任何个人凭证）。
 
 ## 环境要求与构建
 
