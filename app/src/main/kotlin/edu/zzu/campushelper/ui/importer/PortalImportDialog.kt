@@ -1,0 +1,841 @@
+package edu.zzu.campushelper.ui.importer
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.net.http.SslError
+import android.os.Message
+import android.view.ViewGroup
+import android.webkit.ConsoleMessage
+import android.webkit.CookieManager
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import edu.zzu.campushelper.data.PortalImportMode
+import edu.zzu.campushelper.data.ZzuPortalImporter
+import edu.zzu.campushelper.model.CourseItem
+import edu.zzu.campushelper.model.GpaCourse
+import edu.zzu.campushelper.model.ZzuScheduleMeta
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun PortalImportOverlay(
+  mode: PortalImportMode,
+  onDismiss: () -> Unit,
+  onImportCourses: (courses: List<CourseItem>, replaceExisting: Boolean) -> Unit = { _, _ -> },
+  onSemesterStartDetected: (String) -> Unit = {},
+  onImportGrades: (grades: List<GpaCourse>, replaceExisting: Boolean) -> Unit = { _, _ -> },
+) {
+  BackHandler {
+    onDismiss()
+  }
+
+  var selectedTab by remember { mutableIntStateOf(0) }
+  var urlInput by remember { mutableStateOf(ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL) }
+  var pageProgress by remember { mutableIntStateOf(0) }
+  var statusMessage by remember { mutableStateOf<String?>(null) }
+  var desktopMode by remember { mutableStateOf(false) }
+  var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
+  var webViewRef by remember { mutableStateOf<WebView?>(null) }
+  val consoleLogs = remember { mutableStateListOf<String>() }
+
+  var pasteText by remember { mutableStateOf("") }
+  var previewCourses by remember { mutableStateOf<List<CourseItem>?>(null) }
+  var previewCourseSource by remember { mutableStateOf("") }
+  var detectedSemesterStart by remember { mutableStateOf("") }
+  val checkedCourseIds = remember { mutableStateMapOf<String, Boolean>() }
+  var previewGrades by remember { mutableStateOf<List<GpaCourse>?>(null) }
+
+  val context = LocalContext.current
+  val focusManager = LocalFocusManager.current
+
+  DisposableEffect(Unit) {
+    onDispose {
+      webViewRef?.stopLoading()
+      webViewRef?.destroy()
+      webViewRef = null
+    }
+  }
+
+  fun navigateToUrl(raw: String) {
+    focusManager.clearFocus()
+    val target = raw.trim().let {
+      if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
+    }
+    urlInput = target
+    statusMessage = null
+    webViewRef?.loadUrl(target)
+  }
+
+  val filePickerLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.OpenDocument(),
+  ) { uri ->
+    if (uri != null) {
+      val text = runCatching {
+        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+      }.getOrNull()
+      if (text.isNullOrBlank()) {
+        statusMessage = "未能读取文件内容，请确认为 UTF-8 编码的 HTML/CSV/TXT 文件"
+      } else {
+        if (mode == PortalImportMode.COURSES) {
+          val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(text)
+          if (parsed.isEmpty()) {
+            statusMessage = "未在文件中识别出课程，请检查文件是否为教务课表网页或文本"
+          } else {
+            previewCourseSource = "本地文件解析"
+            checkedCourseIds.clear()
+            parsed.forEach { checkedCourseIds[it.id] = true }
+            previewCourses = parsed
+          }
+        } else {
+          val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(text)
+          if (parsed.isEmpty()) {
+            statusMessage = "未在文件中识别出成绩，请检查文件是否包含课程名称、学分与成绩"
+          } else {
+            previewGrades = parsed
+          }
+        }
+      }
+    }
+  }
+
+  val titleText = if (mode == PortalImportMode.COURSES) {
+    "导入郑大教务 / 豫见郑大课表"
+  } else {
+    "导入郑大教务 / 豫见郑大成绩"
+  }
+
+  Surface(
+    modifier = Modifier.fillMaxSize(),
+    color = MaterialTheme.colorScheme.background,
+  ) {
+    Scaffold(
+      modifier = Modifier.fillMaxSize(),
+      topBar = {
+        TopAppBar(
+          title = { Text(titleText, fontWeight = FontWeight.Bold) },
+          navigationIcon = {
+            IconButton(onClick = onDismiss) {
+              Icon(Icons.Rounded.Close, contentDescription = "关闭导入页")
+            }
+          },
+          actions = {
+            if (selectedTab == 0) {
+              IconButton(
+                onClick = {
+                  runCatching {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlInput.trim())))
+                  }.onFailure {
+                    statusMessage = "无法打开系统浏览器，请检查网址格式"
+                  }
+                },
+              ) {
+                Icon(Icons.AutoMirrored.Rounded.OpenInNew, contentDescription = "用系统浏览器打开")
+              }
+            }
+          },
+        )
+      },
+    ) { innerPadding ->
+      Column(
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(innerPadding),
+      ) {
+        PrimaryTabRow(selectedTabIndex = selectedTab) {
+          Tab(
+            selected = selectedTab == 0,
+            onClick = { selectedTab = 0 },
+            text = { Text("内置教务登录抓取") },
+            icon = { Icon(Icons.Rounded.Language, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          )
+          Tab(
+            selected = selectedTab == 1,
+            onClick = { selectedTab = 1 },
+            text = { Text("文本粘贴 / 文件导入") },
+            icon = { Icon(Icons.Rounded.ContentPaste, contentDescription = null, modifier = Modifier.size(18.dp)) },
+          )
+        }
+
+        statusMessage?.let { msg ->
+          Surface(
+            modifier = Modifier
+              .fillMaxWidth()
+              .padding(horizontal = 12.dp, vertical = 6.dp),
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer,
+          ) {
+            Row(
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+              Text(
+                text = msg,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.weight(1f),
+              )
+              TextButton(onClick = { statusMessage = null }) { Text("知道了") }
+            }
+          }
+        }
+
+        if (selectedTab == 0) {
+          Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+              modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+              verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+              FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AssistChip(
+                  onClick = { navigateToUrl(ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL) },
+                  label = { Text("教务门户 (secondary-portal)") },
+                )
+                AssistChip(
+                  onClick = { navigateToUrl(ZzuPortalImporter.URL_ZZU_STUDENT) },
+                  label = { Text("学生端直达 (jwxt)") },
+                )
+                AssistChip(
+                  onClick = { navigateToUrl(ZzuPortalImporter.URL_ZZU_EHALL) },
+                  label = { Text("办事大厅 / 豫见郑大") },
+                )
+                AssistChip(
+                  onClick = {
+                    desktopMode = !desktopMode
+                    webViewRef?.let { wv ->
+                      applyUserAgent(wv, desktopMode)
+                      wv.reload()
+                    }
+                  },
+                  label = { Text(if (desktopMode) "桌面版UA" else "手机版UA") },
+                )
+              }
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                IconButton(
+                  onClick = { if (webViewRef?.canGoBack() == true) webViewRef?.goBack() },
+                ) {
+                  Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "后退")
+                }
+                OutlinedTextField(
+                  value = urlInput,
+                  onValueChange = { urlInput = it },
+                  singleLine = true,
+                  placeholder = { Text("输入教务网址后按回车访问") },
+                  keyboardOptions = KeyboardOptions(imeAction = ImeAction.Go),
+                  keyboardActions = KeyboardActions(onGo = { navigateToUrl(urlInput) }),
+                  modifier = Modifier.weight(1f),
+                )
+                IconButton(
+                  onClick = { navigateToUrl(urlInput) },
+                ) {
+                  Icon(Icons.Rounded.Refresh, contentDescription = "访问或刷新")
+                }
+              }
+            }
+
+            if (pageProgress in 1..99) {
+              LinearProgressIndicator(
+                progress = { pageProgress / 100f },
+                modifier = Modifier.fillMaxWidth(),
+              )
+            }
+
+            Box(
+              modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            ) {
+              PortalWebView(
+                initialUrl = ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL,
+                desktopMode = desktopMode,
+                onWebViewReady = { webViewRef = it },
+                onUrlChanged = { urlInput = it },
+                onProgressChanged = { pageProgress = it },
+                onLoadError = { err -> statusMessage = err },
+                onSslErrorPrompt = { host, handler -> pendingSslPrompt = host to handler },
+                onConsoleError = { log ->
+                  if (consoleLogs.size >= 8) consoleLogs.removeAt(0)
+                  consoleLogs.add(log)
+                },
+                modifier = Modifier.fillMaxSize(),
+              )
+            }
+
+            Surface(
+              modifier = Modifier.fillMaxWidth(),
+              tonalElevation = 4.dp,
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                OutlinedButton(
+                  onClick = {
+                    val wv = webViewRef ?: return@OutlinedButton
+                    val diagJs = """
+                      (function() {
+                        var bodyLen = document.body ? (document.body.innerText || '').trim().length : 0;
+                        var tables = document.querySelectorAll('table').length;
+                        var frames = document.querySelectorAll('iframe').length;
+                        var captured = (window.top && window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__) ? window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__.length : 0;
+                        return '标题:' + (document.title || '无') + ' | 已拦截教务JSON:' + captured + ' | 表格:' + tables + ' | iframe:' + frames + ' | 字数:' + bodyLen;
+                      })();
+                    """.trimIndent()
+                    wv.evaluateJavascript(diagJs) { info ->
+                      val clean = info?.trim('"').orEmpty()
+                      val errTail = if (consoleLogs.isNotEmpty()) "\nJS日志：${consoleLogs.last()}" else ""
+                      statusMessage = "页面诊断：$clean$errTail"
+                    }
+                  },
+                  shape = RoundedCornerShape(14.dp),
+                ) {
+                  Icon(Icons.Rounded.BugReport, contentDescription = null, modifier = Modifier.size(18.dp))
+                  Spacer(Modifier.width(4.dp))
+                  Text("诊断")
+                }
+                Button(
+                  onClick = {
+                    val wv = webViewRef ?: return@Button
+                    val js = if (mode == PortalImportMode.COURSES) {
+                      ZzuPortalImporter.COURSE_EXTRACT_JS
+                    } else {
+                      ZzuPortalImporter.GRADE_EXTRACT_JS
+                    }
+                    wv.evaluateJavascript(js) { raw ->
+                      if (mode == PortalImportMode.COURSES) {
+                        val res = ZzuPortalImporter.parseExtractedCoursesResult(raw.orEmpty())
+                        if (res.courses.isEmpty()) {
+                          statusMessage = "未检测到课表：请先登录并点开「我的课表」等课表渲染完成后再点提取（提示：刷新一次课表页可触发官方 JSON 精准抓取）。"
+                        } else {
+                          previewCourseSource = res.sourceLabel
+                          detectedSemesterStart = res.semesterStartDateIso
+                          checkedCourseIds.clear()
+                          res.courses.forEach { checkedCourseIds[it.id] = true }
+                          previewCourses = res.courses
+                        }
+                      } else {
+                        val parsed = ZzuPortalImporter.parseExtractedGradesJson(raw.orEmpty())
+                        if (parsed.isEmpty()) {
+                          statusMessage = "未检测到成绩表：请先登录并点开「我的成绩」后再提取；或点左侧「诊断」查看页面状态，也可改用「文本粘贴/文件导入」。"
+                        } else {
+                          previewGrades = parsed
+                        }
+                      }
+                    }
+                  },
+                  modifier = Modifier.weight(1f),
+                  shape = RoundedCornerShape(14.dp),
+                ) {
+                  Icon(Icons.Rounded.Download, contentDescription = null)
+                  Spacer(Modifier.width(6.dp))
+                  Text(
+                    text = if (mode == PortalImportMode.COURSES) "提取当前页课表" else "提取当前页成绩",
+                    fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+            }
+          }
+        } else {
+          Column(
+            modifier = Modifier
+              .fillMaxSize()
+              .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+          ) {
+            Card(
+              shape = RoundedCornerShape(16.dp),
+              colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            ) {
+              Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("适用于「豫见郑大」复制文本或电脑教务导出的文件", fontWeight = FontWeight.SemiBold)
+                Text(
+                  text = if (mode == PortalImportMode.COURSES) {
+                    "每行一门课，支持网页复制或简写，例如：\n数据结构与算法  周一  1-2节  南核心教学楼2-204  王老师  4.0"
+                  } else {
+                    "可直接复制「豫见郑大」或教务成绩单表格粘贴到下方，例如：\n数据结构与算法  4.0  89\n大学物理  3.5  良好"
+                  },
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+
+            OutlinedButton(
+              onClick = { filePickerLauncher.launch(arrayOf("text/*", "application/xhtml+xml", "*/*")) },
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Icon(Icons.Rounded.FolderOpen, contentDescription = null)
+              Spacer(Modifier.width(8.dp))
+              Text("从手机选择教务 HTML / CSV / TXT 文件")
+            }
+
+            OutlinedTextField(
+              value = pasteText,
+              onValueChange = { pasteText = it },
+              label = { Text(if (mode == PortalImportMode.COURSES) "粘贴课表文本或 HTML" else "粘贴成绩单表格文本或 HTML") },
+              modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+            )
+
+            Button(
+              enabled = pasteText.isNotBlank(),
+              onClick = {
+                if (mode == PortalImportMode.COURSES) {
+                  val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(pasteText)
+                  if (parsed.isEmpty()) {
+                    statusMessage = "未解析出课程，请确认每行至少包含课程名与星期（如 周一 1-2节），或粘贴教务官方 JSON。"
+                  } else {
+                    previewCourseSource = "粘贴文本/JSON解析"
+                    checkedCourseIds.clear()
+                    parsed.forEach { checkedCourseIds[it.id] = true }
+                    previewCourses = parsed
+                  }
+                } else {
+                  val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(pasteText)
+                  if (parsed.isEmpty()) {
+                    statusMessage = "未解析出成绩，请确认每行包含课程名与分数/等级（如 88 或 良好）。"
+                  } else {
+                    previewGrades = parsed
+                  }
+                }
+              },
+              modifier = Modifier.fillMaxWidth(),
+              shape = RoundedCornerShape(14.dp),
+            ) {
+              Text("解析并预览导入结果", fontWeight = FontWeight.Bold)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  previewCourses?.let { list ->
+    val selectedList = list.filter { checkedCourseIds[it.id] == true }
+    AlertDialog(
+      onDismissRequest = { previewCourses = null },
+      title = {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          Text("已识别 ${list.size} 门课程（已选 ${selectedList.size} 门）", fontWeight = FontWeight.Bold)
+          if (previewCourseSource.isNotBlank()) {
+            Surface(
+              shape = RoundedCornerShape(8.dp),
+              color = MaterialTheme.colorScheme.secondaryContainer,
+            ) {
+              Text(
+                text = "来源：$previewCourseSource",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              )
+            }
+          }
+        }
+      },
+      text = {
+        LazyColumn(
+          modifier = Modifier.height(300.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(list, key = { it.id }) { c ->
+            val checked = checkedCourseIds[c.id] == true
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable { checkedCourseIds[c.id] = !checked },
+            ) {
+              Row(
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Checkbox(
+                  checked = checked,
+                  onCheckedChange = { checkedCourseIds[c.id] = it },
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(c.name, fontWeight = FontWeight.SemiBold)
+                  Text(
+                    text = "${ZzuScheduleMeta.dayLabels[c.dayOfWeek - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${c.location}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                  val weekDesc = c.weeksLabel.ifBlank {
+                    val parityTxt = when (c.weekParity) {
+                      1 -> "(单)"
+                      2 -> "(双)"
+                      else -> ""
+                    }
+                    if (c.startWeek == c.endWeek) "第${c.startWeek}周" else "第${c.startWeek}-${c.endWeek}${parityTxt}周"
+                  }
+                  Text(
+                    text = weekDesc + if (c.teacher.isNotBlank()) " · ${c.teacher}" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          enabled = selectedList.isNotEmpty(),
+          onClick = {
+            if (detectedSemesterStart.isNotBlank()) {
+              onSemesterStartDetected(detectedSemesterStart)
+            }
+            onImportCourses(selectedList, true)
+            previewCourses = null
+            onDismiss()
+          },
+        ) {
+          Text("覆盖当前课表")
+        }
+      },
+      dismissButton = {
+        Row {
+          TextButton(
+            enabled = selectedList.isNotEmpty(),
+            onClick = {
+              if (detectedSemesterStart.isNotBlank()) {
+                onSemesterStartDetected(detectedSemesterStart)
+              }
+              onImportCourses(selectedList, false)
+              previewCourses = null
+              onDismiss()
+            },
+          ) {
+            Text("追加导入")
+          }
+          TextButton(onClick = { previewCourses = null }) { Text("取消") }
+        }
+      },
+    )
+  }
+
+  previewGrades?.let { list ->
+    AlertDialog(
+      onDismissRequest = { previewGrades = null },
+      title = { Text("已识别 ${list.size} 门成绩", fontWeight = FontWeight.Bold) },
+      text = {
+        LazyColumn(
+          modifier = Modifier.height(280.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(list) { g ->
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Row(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+              ) {
+                Column(modifier = Modifier.weight(1f)) {
+                  Text(g.name, fontWeight = FontWeight.SemiBold)
+                  Text(
+                    text = "${g.credit} 学分",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+                Text(
+                  text = "${g.score} 分",
+                  style = MaterialTheme.typography.titleMedium,
+                  fontWeight = FontWeight.Bold,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onImportGrades(list, true)
+            previewGrades = null
+            onDismiss()
+          },
+        ) {
+          Text("覆盖列表")
+        }
+      },
+      dismissButton = {
+        Row {
+          TextButton(
+            onClick = {
+              onImportGrades(list, false)
+              previewGrades = null
+              onDismiss()
+            },
+          ) {
+            Text("追加导入")
+          }
+          TextButton(onClick = { previewGrades = null }) { Text("取消") }
+        }
+      },
+    )
+  }
+
+  pendingSslPrompt?.let { (host, handler) ->
+    AlertDialog(
+      onDismissRequest = {
+        handler.cancel()
+        pendingSslPrompt = null
+      },
+      title = { Text("校内网站证书提示", fontWeight = FontWeight.Bold) },
+      text = {
+        Text("网站 $host 的 SSL 证书已过期或签发链不完整（高校旧教务系统常见现象）。是否信任该郑大域名并继续加载？")
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            handler.proceed()
+            pendingSslPrompt = null
+          },
+        ) {
+          Text("信任并继续加载")
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            handler.cancel()
+            pendingSslPrompt = null
+          },
+        ) {
+          Text("取消")
+        }
+      },
+    )
+  }
+}
+
+private const val DESKTOP_UA =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+private const val MOBILE_UA =
+  "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+private fun applyUserAgent(webView: WebView, desktopMode: Boolean) {
+  webView.settings.userAgentString = if (desktopMode) DESKTOP_UA else MOBILE_UA
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun PortalWebView(
+  initialUrl: String,
+  desktopMode: Boolean,
+  onWebViewReady: (WebView) -> Unit,
+  onUrlChanged: (String) -> Unit,
+  onProgressChanged: (Int) -> Unit,
+  onLoadError: (String) -> Unit,
+  onSslErrorPrompt: (String, SslErrorHandler) -> Unit,
+  onConsoleError: (String) -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  AndroidView(
+    modifier = modifier,
+    factory = { ctx ->
+      WebView(ctx).apply {
+        layoutParams = ViewGroup.LayoutParams(
+          ViewGroup.LayoutParams.MATCH_PARENT,
+          ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        setBackgroundColor(AndroidColor.WHITE)
+        isFocusable = true
+        isFocusableInTouchMode = true
+
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.allowContentAccess = true
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.javaScriptCanOpenWindowsAutomatically = true
+        settings.setSupportMultipleWindows(true)
+        applyUserAgent(this, desktopMode)
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+
+        webViewClient = object : WebViewClient() {
+          override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val url = request?.url?.toString().orEmpty()
+            return !(url.startsWith("http://") || url.startsWith("https://"))
+          }
+
+          override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            view?.evaluateJavascript(ZzuPortalImporter.NETWORK_SNIFFER_JS, null)
+          }
+
+          override fun onPageFinished(view: WebView?, url: String?) {
+            if (!url.isNullOrBlank()) onUrlChanged(url)
+            view?.evaluateJavascript(ZzuPortalImporter.NETWORK_SNIFFER_JS, null)
+          }
+
+          override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: WebResourceError?,
+          ) {
+            if (request?.isForMainFrame == true) {
+              val desc = error?.description?.toString().orEmpty()
+              onLoadError("页面加载失败：$desc（可点右上角用系统浏览器打开，或切换其他入口）")
+            }
+          }
+
+          override fun onReceivedSslError(
+            view: WebView?,
+            handler: SslErrorHandler?,
+            error: SslError?,
+          ) {
+            if (handler == null) return
+            val failingUrl = error?.url.orEmpty()
+            val host = runCatching { Uri.parse(failingUrl).host.orEmpty() }.getOrDefault(failingUrl)
+            if (host.endsWith(".zzu.edu.cn") || host == "zzu.edu.cn") {
+              onSslErrorPrompt(host, handler)
+            } else {
+              handler.cancel()
+              onLoadError("安全拦截：$host 证书校验失败")
+            }
+          }
+        }
+        webChromeClient = object : WebChromeClient() {
+          override fun onProgressChanged(view: WebView?, newProgress: Int) {
+            onProgressChanged(newProgress)
+          }
+
+          override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+            if (consoleMessage?.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+              onConsoleError(consoleMessage.message().orEmpty().take(120))
+            }
+            return super.onConsoleMessage(consoleMessage)
+          }
+
+          override fun onCreateWindow(
+            view: WebView?,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message?,
+          ): Boolean {
+            val mainWebView = view ?: return false
+            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+            val popupHelper = WebView(ctx).apply {
+              webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
+                  val targetUrl = req?.url?.toString()
+                  if (!targetUrl.isNullOrBlank()) {
+                    mainWebView.loadUrl(targetUrl)
+                  }
+                  v?.destroy()
+                  return true
+                }
+              }
+            }
+            transport.webView = popupHelper
+            resultMsg.sendToTarget()
+            return true
+          }
+        }
+        loadUrl(initialUrl)
+        onWebViewReady(this)
+      }
+    },
+  )
+}
