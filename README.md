@@ -142,6 +142,25 @@ app/src/
 - 教务导入适配问题、Bug 反馈或功能建议，欢迎提交 [Issue](https://github.com/anchend/zzu-campus-helper/issues)；
 - 欢迎提 Pull Request 补充更多食堂宝藏窗口或周边好店！
 
+## 请作者喝杯咖啡
+
+本项目完全免费开源且无广告。如果它帮你省下了查课表、算绩点或纠结吃什么的时间，欢迎请作者喝杯咖啡或蜜雪冰城，支持项目持续维护与新学期适配 ☕
+
+<table>
+  <tr>
+    <td align="center" width="240">
+      <img src="docs/sponsor/wechat.png" alt="微信赞赏" width="200" /><br />
+      <b>微信支付</b>
+    </td>
+    <td align="center" width="240">
+      <img src="docs/sponsor/alipay.png" alt="支付宝赞赏" width="200" /><br />
+      <b>支付宝</b>
+    </td>
+  </tr>
+</table>
+
+> 赞赏完全自愿，点一颗 **Star ⭐** 同样是最大的鼓励！
+
 ## 开源协议
 
 本项目基于 [MIT License](LICENSE) 开源。
