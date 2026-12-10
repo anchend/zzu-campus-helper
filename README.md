@@ -1,5 +1,7 @@
 # 郑大助手（ZzuCampus）
 
+![郑大助手 ZzuCampus Banner](docs/screenshots/banner.png)
+
 > **非官方声明**：本项目为学生个人开发与维护的开源 Android 应用，仅用于学习交流与校园日常辅助，与郑州大学官方无任何隶属或合作关系。
 
 一款面向郑州大学（主校区）学生的现代化校园助手 Android 应用，采用 **Kotlin + Jetpack Compose + Material 3** 构建，数据完全存储在本地设备，无需依赖自有后端服务。
@@ -22,7 +24,32 @@
 
 ## 界面预览
 
-> 建议在推送到 GitHub 后，将真机或模拟器截图放入 `docs/screenshots/` 目录，并在此处补充图片链接。
+<table>
+  <tr>
+    <td align="center" width="20%">
+      <img src="docs/screenshots/schedule.png" alt="课表视图" width="100%" /><br />
+      <b>课表视图</b>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/screenshots/ddl.png" alt="DDL 倒计时墙" width="100%" /><br />
+      <b>DDL 倒计时墙</b>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/screenshots/gpa.png" alt="GPA 绩点模拟" width="100%" /><br />
+      <b>GPA 绩点模拟</b>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/screenshots/canteen.png" alt="主校区干饭转盘" width="100%" /><br />
+      <b>主校区干饭转盘</b>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/screenshots/theme.png" alt="个性主题外观" width="100%" /><br />
+      <b>个性主题外观</b>
+    </td>
+  </tr>
+</table>
+
+> 注：以上界面均为实机截图脱敏/示例数据展示。
 
 ## 技术栈
 
