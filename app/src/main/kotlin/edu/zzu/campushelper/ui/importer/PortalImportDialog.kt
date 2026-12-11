@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Color as AndroidColor
 import android.net.Uri
 import android.net.http.SslError
-import android.os.Message
 import android.view.ViewGroup
 import android.webkit.ConsoleMessage
 import android.webkit.CookieManager
@@ -110,7 +109,8 @@ fun PortalImportOverlay(
   var pageProgress by remember { mutableIntStateOf(0) }
   var statusMessage by remember { mutableStateOf<String?>(null) }
   var desktopMode by remember { mutableStateOf(false) }
-  var pendingSslPrompt by remember { mutableStateOf<Pair<String, SslErrorHandler>?>(null) }
+  val trustedSslHosts = remember { mutableStateListOf<String>() }
+  val pendingSslQueue = remember { mutableStateListOf<Pair<String, SslErrorHandler>>() }
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   val consoleLogs = remember { mutableStateListOf<String>() }
 
@@ -158,6 +158,7 @@ fun PortalImportOverlay(
             statusMessage = "未在文件中识别出课程，请检查文件是否为教务课表网页或文本"
           } else {
             previewCourseSource = "本地文件解析"
+            detectedSemesterStart = ""
             checkedCourseIds.clear()
             parsed.forEach { checkedCourseIds[it.id] = true }
             previewCourses = parsed
@@ -328,13 +329,19 @@ fun PortalImportOverlay(
                 .fillMaxWidth(),
             ) {
               PortalWebView(
-                initialUrl = ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL,
+                initialUrl = urlInput.ifBlank { ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL },
                 desktopMode = desktopMode,
                 onWebViewReady = { webViewRef = it },
                 onUrlChanged = { urlInput = it },
                 onProgressChanged = { pageProgress = it },
                 onLoadError = { err -> statusMessage = err },
-                onSslErrorPrompt = { host, handler -> pendingSslPrompt = host to handler },
+                onSslErrorPrompt = { host, handler ->
+                  if (host in trustedSslHosts) {
+                    handler.proceed()
+                  } else {
+                    pendingSslQueue.add(host to handler)
+                  }
+                },
                 onConsoleError = { log ->
                   if (consoleLogs.size >= 8) consoleLogs.removeAt(0)
                   consoleLogs.add(log)
@@ -362,8 +369,9 @@ fun PortalImportOverlay(
                         var bodyLen = document.body ? (document.body.innerText || '').trim().length : 0;
                         var tables = document.querySelectorAll('table').length;
                         var frames = document.querySelectorAll('iframe').length;
-                        var captured = (window.top && window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__) ? window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__.length : 0;
-                        return '标题:' + (document.title || '无') + ' | 已拦截教务JSON:' + captured + ' | 表格:' + tables + ' | iframe:' + frames + ' | 字数:' + bodyLen;
+                        var payloads = (window.top && window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__) ? window.top.__ZZU_CAPTURED_COURSE_PAYLOADS__ : [];
+                        var urls = payloads.slice(-3).map(function(p){ return String(p.url || '').split('?')[0].split('/').slice(-2).join('/'); }).join(', ');
+                        return '标题:' + (document.title || '无') + ' | 已拦截JSON:' + payloads.length + (urls ? ' (' + urls + ')' : '') + ' | 表格:' + tables + ' | iframe:' + frames + ' | 字数:' + bodyLen;
                       })();
                     """.trimIndent()
                     wv.evaluateJavascript(diagJs) { info ->
@@ -473,6 +481,7 @@ fun PortalImportOverlay(
                     statusMessage = "未解析出课程，请确认每行至少包含课程名与星期（如 周一 1-2节），或粘贴教务官方 JSON。"
                   } else {
                     previewCourseSource = "粘贴文本/JSON解析"
+                    detectedSemesterStart = ""
                     checkedCourseIds.clear()
                     parsed.forEach { checkedCourseIds[it.id] = true }
                     previewCourses = parsed
@@ -544,7 +553,7 @@ fun PortalImportOverlay(
                 Column(modifier = Modifier.weight(1f)) {
                   Text(c.name, fontWeight = FontWeight.SemiBold)
                   Text(
-                    text = "${ZzuScheduleMeta.dayLabels[c.dayOfWeek - 1]} 第${c.startPeriod}-${c.endPeriod}节 · ${c.location}",
+                    text = "${ZzuScheduleMeta.dayLabels.getOrElse(c.dayOfWeek - 1) { "周${c.dayOfWeek}" }} 第${c.startPeriod}-${c.endPeriod}节 · ${c.location}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -672,21 +681,22 @@ fun PortalImportOverlay(
     )
   }
 
-  pendingSslPrompt?.let { (host, handler) ->
+  pendingSslQueue.firstOrNull()?.let { (host, _) ->
     AlertDialog(
       onDismissRequest = {
-        handler.cancel()
-        pendingSslPrompt = null
+        pendingSslQueue.filter { it.first == host }.forEach { it.second.cancel() }
+        pendingSslQueue.removeAll { it.first == host }
       },
       title = { Text("校内网站证书提示", fontWeight = FontWeight.Bold) },
       text = {
-        Text("网站 $host 的 SSL 证书已过期或签发链不完整（高校旧教务系统常见现象）。是否信任该郑大域名并继续加载？")
+        Text("网站 $host 的 SSL 证书已过期或签发链不完整（高校教务系统常见现象）。是否信任该郑大域名并继续加载？")
       },
       confirmButton = {
         Button(
           onClick = {
-            handler.proceed()
-            pendingSslPrompt = null
+            if (host !in trustedSslHosts) trustedSslHosts.add(host)
+            pendingSslQueue.filter { it.first == host }.forEach { it.second.proceed() }
+            pendingSslQueue.removeAll { it.first == host }
           },
         ) {
           Text("信任并继续加载")
@@ -695,8 +705,8 @@ fun PortalImportOverlay(
       dismissButton = {
         TextButton(
           onClick = {
-            handler.cancel()
-            pendingSslPrompt = null
+            pendingSslQueue.filter { it.first == host }.forEach { it.second.cancel() }
+            pendingSslQueue.removeAll { it.first == host }
           },
         ) {
           Text("取消")
@@ -742,6 +752,8 @@ private fun PortalWebView(
 
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        @Suppress("DEPRECATION")
+        settings.databaseEnabled = true
         settings.allowContentAccess = true
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
@@ -749,7 +761,9 @@ private fun PortalWebView(
         settings.displayZoomControls = false
         settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         settings.javaScriptCanOpenWindowsAutomatically = true
-        settings.setSupportMultipleWindows(true)
+        // Keep false so target="_blank" / window.open / SSO POST forms (e.g. secondary-portal -> student/home)
+        // navigate natively inside this WebView with full Cookies, Referer and POST body preserved.
+        settings.setSupportMultipleWindows(false)
         applyUserAgent(this, desktopMode)
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
@@ -761,11 +775,13 @@ private fun PortalWebView(
           }
 
           override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            if (!url.isNullOrBlank()) onUrlChanged(url)
             view?.evaluateJavascript(ZzuPortalImporter.NETWORK_SNIFFER_JS, null)
           }
 
           override fun onPageFinished(view: WebView?, url: String?) {
             if (!url.isNullOrBlank()) onUrlChanged(url)
+            CookieManager.getInstance().flush()
             view?.evaluateJavascript(ZzuPortalImporter.NETWORK_SNIFFER_JS, null)
           }
 
@@ -776,7 +792,9 @@ private fun PortalWebView(
           ) {
             if (request?.isForMainFrame == true) {
               val desc = error?.description?.toString().orEmpty()
-              onLoadError("页面加载失败：$desc（可点右上角用系统浏览器打开，或切换其他入口）")
+              // Ignore harmless redirect cancellations (normal during CAS/SSO login redirects)
+              if (desc.contains("ERR_ABORTED", ignoreCase = true)) return
+              onLoadError("页面加载失败：$desc（若不在校园网请先连校园网/VPN，或点右上角用系统浏览器打开）")
             }
           }
 
@@ -807,35 +825,14 @@ private fun PortalWebView(
             }
             return super.onConsoleMessage(consoleMessage)
           }
-
-          override fun onCreateWindow(
-            view: WebView?,
-            isDialog: Boolean,
-            isUserGesture: Boolean,
-            resultMsg: Message?,
-          ): Boolean {
-            val mainWebView = view ?: return false
-            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
-            val popupHelper = WebView(ctx).apply {
-              webViewClient = object : WebViewClient() {
-                override fun shouldOverrideUrlLoading(v: WebView?, req: WebResourceRequest?): Boolean {
-                  val targetUrl = req?.url?.toString()
-                  if (!targetUrl.isNullOrBlank()) {
-                    mainWebView.loadUrl(targetUrl)
-                  }
-                  v?.destroy()
-                  return true
-                }
-              }
-            }
-            transport.webView = popupHelper
-            resultMsg.sendToTarget()
-            return true
-          }
         }
         loadUrl(initialUrl)
         onWebViewReady(this)
       }
+    },
+    onRelease = { wv ->
+      wv.stopLoading()
+      wv.destroy()
     },
   )
 }

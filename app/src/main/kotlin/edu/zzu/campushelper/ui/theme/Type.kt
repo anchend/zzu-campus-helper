@@ -6,31 +6,115 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Set of Material typography styles to start with
+/** Enforces tabular (fixed-width) numerals for crisp alignment in timetables, countdowns, and GPA metrics. */
+fun TextStyle.tabularNumbers(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+// Apple-proportioned Material 3 Typography with tightened display tracking and tabular numeral defaults
 val Typography =
   Typography(
+    displaySmall =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 34.sp,
+        lineHeight = 40.sp,
+        letterSpacing = (-0.4).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    headlineMedium =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = (-0.3).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    headlineSmall =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = (-0.25).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    titleLarge =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        lineHeight = 26.sp,
+        letterSpacing = (-0.2).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    titleMedium =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 16.sp,
+        lineHeight = 22.sp,
+        letterSpacing = (-0.15).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    titleSmall =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = (-0.1).sp,
+        fontFeatureSettings = "tnum",
+      ),
     bodyLarge =
       TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
         fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp,
-      )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
+        lineHeight = 23.sp,
+        letterSpacing = 0.sp,
+      ),
+    bodyMedium =
+      TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
-    ),
-    labelSmall = TextStyle(
+        fontSize = 14.sp,
+        lineHeight = 20.sp,
+        letterSpacing = 0.sp,
+      ),
+    bodySmall =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Normal,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
+      ),
+    labelLarge =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 14.sp,
+        lineHeight = 18.sp,
+        letterSpacing = (-0.05).sp,
+        fontFeatureSettings = "tnum",
+      ),
+    labelMedium =
+      TextStyle(
+        fontFamily = FontFamily.Default,
+        fontWeight = FontWeight.Medium,
+        fontSize = 12.sp,
+        lineHeight = 16.sp,
+        letterSpacing = 0.sp,
+        fontFeatureSettings = "tnum",
+      ),
+    labelSmall =
+      TextStyle(
         fontFamily = FontFamily.Default,
         fontWeight = FontWeight.Medium,
         fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
-    */
+        lineHeight = 14.sp,
+        letterSpacing = 0.1.sp,
+        fontFeatureSettings = "tnum",
+      ),
   )

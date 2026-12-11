@@ -23,6 +23,7 @@ release/
 # Gradle & IDE files
 *.iml
 .gradle
+.kotlin/
 /local.properties
 local.properties
 /.idea/caches

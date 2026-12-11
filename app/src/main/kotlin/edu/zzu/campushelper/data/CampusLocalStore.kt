@@ -2,6 +2,7 @@ package edu.zzu.campushelper.data
 
 import android.content.Context
 import edu.zzu.campushelper.model.CampusDataState
+import edu.zzu.campushelper.model.ZzuCampus
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.time.LocalDate
@@ -36,20 +37,36 @@ class CampusLocalStore(context: Context) {
 
   private fun migrateIfNeeded(state: CampusDataState): CampusDataState {
     var next = state
-    // v1/v2 -> v3: upgrade default ZZU canteen spots to real floor/window catalog while preserving custom spots
-    if (next.schemaVersion < 3 || next.canteenSpots.none { it.area.name == "COMMERCIAL_STREET" }) {
+    // v1/v2 -> v3: upgrade default main-campus ZZU canteen spots to real floor/window catalog while preserving custom spots
+    if (next.schemaVersion < 3) {
       val userCustom = next.canteenSpots.filter { it.isCustom }
-      val newDefaults = CampusDefaults.defaultCanteenSpots()
-      val customNames = userCustom.map { it.name.trim() }.toSet()
-      val merged = userCustom + newDefaults.filter { it.name.trim() !in customNames }
+      val nonMainSpots = next.canteenSpots.filter { !it.isCustom && it.resolvedCampus() != ZzuCampus.MAIN }
+      val newMainDefaults = CampusDefaults.defaultCanteenSpotsFor(ZzuCampus.MAIN)
+      val existingKeys = (userCustom + nonMainSpots).map { "${it.resolvedCampus().name}|${it.name.trim()}" }.toSet()
+      val merged = userCustom + nonMainSpots + newMainDefaults.filter {
+        "${it.resolvedCampus().name}|${it.name.trim()}" !in existingKeys
+      }
       next = next.copy(schemaVersion = 3, canteenSpots = merged)
+    }
+    // v3 -> v4: seed real canteen catalogs for 南校区 / 北校区 / 东校区 while keeping existing spots intact
+    if (next.schemaVersion < 4) {
+      val existingCampuses = next.canteenSpots.map { it.resolvedCampus() }.toSet()
+      val existingKeys = next.canteenSpots.map { "${it.resolvedCampus().name}|${it.name.trim()}" }.toSet()
+      val additions = ZzuCampus.entries
+        .filter { it !in existingCampuses }
+        .flatMap { CampusDefaults.defaultCanteenSpotsFor(it) }
+        .filter { "${it.resolvedCampus().name}|${it.name.trim()}" !in existingKeys }
+      next = next.copy(
+        schemaVersion = 4,
+        canteenSpots = next.canteenSpots + additions,
+      )
     }
     // Auto-calculate current week when semester start date is configured
     if (next.semesterStartDateIso.isNotBlank()) {
       val start = runCatching { LocalDate.parse(next.semesterStartDateIso) }.getOrNull()
       if (start != null) {
         val days = ChronoUnit.DAYS.between(start, LocalDate.now())
-        val computedWeek = ((days / 7L) + 1L).toInt().coerceIn(1, 20)
+        val computedWeek = ((days / 7L) + 1L).toInt().coerceIn(1, 25)
         next = next.copy(currentWeek = computedWeek)
       }
     }

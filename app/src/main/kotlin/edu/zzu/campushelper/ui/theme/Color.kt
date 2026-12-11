@@ -18,26 +18,30 @@ val GinkgoGoldDark = Color(0xFFFFBA69)
 val GinkgoGoldContainer = Color(0xFFFFDDB8)
 val GinkgoOnGoldContainer = Color(0xFF361D00)
 
-val SurfaceLight = Color(0xFFFAF8F6)
-val SurfaceContainerLight = Color(0xFFF3EFEA)
-val SurfaceContainerHighLight = Color(0xFFECE6E0)
-val OnSurfaceLight = Color(0xFF1F1A1B)
-val OnSurfaceVariantLight = Color(0xFF534344)
-val OutlineVariantLight = Color(0xFFD8C2C3)
+// Apple-style Light Elevation Hierarchy (#F2F2F7 canvas -> #FFFFFF elevated cards)
+val SurfaceLight = Color(0xFFF2F2F7)
+val SurfaceCardLight = Color(0xFFFFFFFF)
+val SurfaceContainerLight = Color(0xFFF7F7FA)
+val SurfaceContainerHighLight = Color(0xFFEAEAF0)
+val OnSurfaceLight = Color(0xFF1C1C1E)
+val OnSurfaceVariantLight = Color(0xFF636366)
+val OutlineVariantLight = Color(0xFFC6C6C8)
 
-val SurfaceDark = Color(0xFF151213)
-val SurfaceContainerDark = Color(0xFF211C1D)
-val SurfaceContainerHighDark = Color(0xFF2C2627)
-val OnSurfaceDark = Color(0xFFECE0E0)
-val OnSurfaceVariantDark = Color(0xFFD7C1C2)
-val OutlineVariantDark = Color(0xFF524344)
+// Apple-style Dark Elevation Hierarchy (#000000 canvas -> #1C1C1E / #2C2C2E stepped charcoal)
+val SurfaceDark = Color(0xFF000000)
+val SurfaceCardDark = Color(0xFF1C1C1E)
+val SurfaceContainerDark = Color(0xFF242426)
+val SurfaceContainerHighDark = Color(0xFF2C2C2E)
+val OnSurfaceDark = Color(0xFFF2F2F7)
+val OnSurfaceVariantDark = Color(0xFF98989D)
+val OutlineVariantDark = Color(0xFF3A3A3C)
 
-// Course block pastel palette (high legibility on light & dark surfaces)
+// Course block palette (refined contrast across light & dark surfaces)
 val CourseColors = listOf(
-  Color(0xFF9B1B30), // 郑大红
-  Color(0xFF15616D), // 眉湖青
-  Color(0xFF2E6F40), // 荷园绿
-  Color(0xFFB45309), // 银杏金
-  Color(0xFF5B4B8A), // 图书馆紫
-  Color(0xFF1D4ED8), // 科教蓝
+  Color(0xFFA62138), // 郑大红
+  Color(0xFF146B78), // 眉湖青
+  Color(0xFF2A7A4B), // 荷园绿
+  Color(0xFFC26A0A), // 银杏金
+  Color(0xFF635199), // 图书馆紫
+  Color(0xFF2158D6), // 科教蓝
 )

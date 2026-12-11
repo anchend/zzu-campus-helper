@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -76,43 +77,46 @@ import edu.zzu.campushelper.data.CampusDefaults
 import edu.zzu.campushelper.data.MapShopImporter
 import edu.zzu.campushelper.model.CampusArea
 import edu.zzu.campushelper.model.CanteenSpot
+import edu.zzu.campushelper.model.ZzuCampus
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MapShopImportOverlay(
+  initialCampus: ZzuCampus = ZzuCampus.MAIN,
   onDismiss: () -> Unit,
   onImportSpots: (List<CanteenSpot>) -> Unit,
+  onCampusSelected: (ZzuCampus) -> Unit = {},
 ) {
   BackHandler {
     onDismiss()
   }
 
+  var activeCampus by remember(initialCampus) { mutableStateOf(initialCampus) }
   var selectedTab by remember { mutableIntStateOf(0) }
   var radiusMeters by remember { mutableIntStateOf(2200) }
   var isLoading by remember { mutableStateOf(false) }
   var message by remember { mutableStateOf<String?>(null) }
 
   var windowFilterArea by remember { mutableStateOf<CampusArea?>(null) }
-  val realWindowCatalog = remember {
-    CampusDefaults.realCanteenWindowCatalog().map { it.copy(isCustom = true) }
+  val activeAreas = remember(activeCampus) { CampusArea.areasFor(activeCampus) }
+  val realWindowCatalog = remember(activeCampus) {
+    CampusDefaults.realCanteenWindowCatalog(activeCampus).map { it.copy(isCustom = true) }
   }
   val windowCheckedIds = remember {
-    mutableStateMapOf<String, Boolean>().apply {
-      realWindowCatalog.forEach { put(it.id, false) }
-    }
+    mutableStateMapOf<String, Boolean>()
   }
 
   var fetchedSpots by remember { mutableStateOf<List<CanteenSpot>>(emptyList()) }
   val checkedIds = remember { mutableStateMapOf<String, Boolean>() }
 
-  var mapUrl by remember { mutableStateOf(MapShopImporter.URL_AMAP_ZZU_SEARCH) }
+  var mapUrl by remember { mutableStateOf(MapShopImporter.amapSearchUrl(initialCampus)) }
   var mapProgress by remember { mutableIntStateOf(0) }
   var mapWebViewRef by remember { mutableStateOf<WebView?>(null) }
 
   var shareText by remember { mutableStateOf("") }
   var amapKey by remember { mutableStateOf("") }
-  var amapKeyword by remember { mutableStateOf("郑州大学商业街 美食") }
+  var amapKeyword by remember { mutableStateOf(initialCampus.amapKeyword) }
 
   val scope = rememberCoroutineScope()
   val focusManager = LocalFocusManager.current
@@ -130,6 +134,21 @@ fun MapShopImportOverlay(
     val u = raw.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
     mapUrl = u
     mapWebViewRef?.loadUrl(u)
+  }
+
+  fun switchCampus(campus: ZzuCampus) {
+    if (activeCampus == campus) return
+    activeCampus = campus
+    windowFilterArea = null
+    fetchedSpots = emptyList()
+    checkedIds.clear()
+    amapKeyword = campus.amapKeyword
+    val newMapUrl = MapShopImporter.amapSearchUrl(campus)
+    mapUrl = newMapUrl
+    if (selectedTab == 2) {
+      mapWebViewRef?.loadUrl(newMapUrl)
+    }
+    message = null
   }
 
   fun setCandidates(list: List<CanteenSpot>, sourceHint: String) {
@@ -151,7 +170,7 @@ fun MapShopImportOverlay(
       modifier = Modifier.fillMaxSize(),
       topBar = {
         TopAppBar(
-          title = { Text("导入主校区商业街真实店铺", fontWeight = FontWeight.Bold) },
+          title = { Text("导入${activeCampus.label}食堂与周边店铺", fontWeight = FontWeight.Bold) },
           navigationIcon = {
             IconButton(onClick = onDismiss) {
               Icon(Icons.Rounded.Close, contentDescription = "关闭地图搜店")
@@ -172,6 +191,7 @@ fun MapShopImportOverlay(
             Row(
               modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(12.dp),
               horizontalArrangement = Arrangement.spacedBy(10.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -189,6 +209,9 @@ fun MapShopImportOverlay(
                 onClick = {
                   val chosen = activeList.filter { activeMap[it.id] == true }
                   onImportSpots(chosen)
+                  if (activeCampus != initialCampus) {
+                    onCampusSelected(activeCampus)
+                  }
                   onDismiss()
                 },
                 modifier = Modifier.weight(1f),
@@ -208,6 +231,21 @@ fun MapShopImportOverlay(
           .fillMaxSize()
           .padding(innerPadding),
       ) {
+        FlowRow(
+          modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 14.dp, vertical = 4.dp),
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+          ZzuCampus.entries.forEach { campus ->
+            FilterChip(
+              selected = activeCampus == campus,
+              onClick = { switchCampus(campus) },
+              label = { Text(campus.label) },
+            )
+          }
+        }
+
         PrimaryTabRow(selectedTabIndex = selectedTab) {
           Tab(
             selected = selectedTab == 0,
@@ -254,7 +292,7 @@ fun MapShopImportOverlay(
 
         when (selectedTab) {
           0 -> {
-            // Curated Real ZZU Main Campus Canteen Windows + Commercial Street
+            // Curated Real ZZU Campus Canteen Windows + Commercial Street
             val visibleWindows = realWindowCatalog.filter { windowFilterArea == null || it.area == windowFilterArea }
             Column(
               modifier = Modifier
@@ -263,7 +301,7 @@ fun MapShopImportOverlay(
               verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
               Text(
-                text = "勾选郑大主校区真实食堂窗口（聚英园、风华园、荷园一/二/清真/匆匆那年、秋穗园、竞舸园、商业街）批量加入转盘。",
+                text = "勾选郑大${activeCampus.label}（${activeCampus.address}）真实食堂窗口与周边商圈，批量加入转盘。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -273,7 +311,7 @@ fun MapShopImportOverlay(
                   onClick = { windowFilterArea = null },
                   label = { Text("全部 (${realWindowCatalog.size})") },
                 )
-                CampusArea.entries.forEach { area ->
+                activeAreas.forEach { area ->
                   FilterChip(
                     selected = windowFilterArea == area,
                     onClick = { windowFilterArea = if (windowFilterArea == area) null else area },
@@ -284,6 +322,7 @@ fun MapShopImportOverlay(
               ShopCandidateList(
                 spots = visibleWindows,
                 checkedIds = windowCheckedIds,
+                emptyHint = "当前筛选下暂无预设档口",
                 modifier = Modifier.weight(1f),
               )
             }
@@ -297,12 +336,12 @@ fun MapShopImportOverlay(
               verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               Text(
-                text = "以郑州大学主校区（科学大道 100 号）为中心，实时联网搜索附近地图标注的真实餐厅、奶茶店与小吃店（免费免 Key）。",
+                text = "以郑州大学${activeCampus.label}（${activeCampus.address}）为中心，实时联网搜索附近地图标注的真实餐厅、奶茶店与小吃店（免费免 Key）。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
               FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(1200 to "1.2km 校内及门口", 2200 to "2.2km 含聚贤街", 4000 to "4km 含正弘汇").forEach { (r, label) ->
+                listOf(1200 to "1.2km 校内及门口", 2200 to "2.2km 周边商圈", 4000 to "4km 拓展商圈").forEach { (r, label) ->
                   FilterChip(
                     selected = radiusMeters == r,
                     onClick = { radiusMeters = r },
@@ -314,9 +353,9 @@ fun MapShopImportOverlay(
                 enabled = !isLoading,
                 onClick = {
                   isLoading = true
-                  message = "正在联网搜索郑州大学主校区周边真实店铺..."
+                  message = "正在联网搜索郑州大学${activeCampus.label}周边真实店铺..."
                   scope.launch {
-                    val res = MapShopImporter.fetchRealShopsFromOsm(radiusMeters)
+                    val res = MapShopImporter.fetchRealShopsFromOsm(radiusMeters = radiusMeters, campus = activeCampus)
                     isLoading = false
                     res.onSuccess { list ->
                       setCandidates(list, "开源实时地图")
@@ -339,13 +378,14 @@ fun MapShopImportOverlay(
                 } else {
                   Icon(Icons.Rounded.Explore, contentDescription = null)
                   Spacer(Modifier.width(8.dp))
-                  Text("立即联网搜索郑大周边真实店铺", fontWeight = FontWeight.Bold)
+                  Text("立即联网搜索${activeCampus.label}周边真实店铺", fontWeight = FontWeight.Bold)
                 }
               }
 
               ShopCandidateList(
                 spots = fetchedSpots,
                 checkedIds = checkedIds,
+                emptyHint = "点击上方按钮即可联网搜索郑州大学${activeCampus.label}周边真实餐厅与商圈店铺",
                 modifier = Modifier.weight(1f),
               )
             }
@@ -361,12 +401,12 @@ fun MapShopImportOverlay(
               ) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                   AssistChip(
-                    onClick = { openMapUrl(MapShopImporter.URL_AMAP_ZZU_SEARCH) },
-                    label = { Text("高德 · 郑大商业街美食") },
+                    onClick = { openMapUrl(MapShopImporter.amapSearchUrl(activeCampus)) },
+                    label = { Text("高德 · ${activeCampus.label}美食") },
                   )
                   AssistChip(
-                    onClick = { openMapUrl(MapShopImporter.URL_BAIDU_ZZU_SEARCH) },
-                    label = { Text("百度 · 郑大主校区美食") },
+                    onClick = { openMapUrl(MapShopImporter.baiduSearchUrl(activeCampus)) },
+                    label = { Text("百度 · ${activeCampus.label}美食") },
                   )
                 }
                 Row(
@@ -387,7 +427,7 @@ fun MapShopImportOverlay(
                   }
                 }
                 Text(
-                  text = "在下方地图搜「荷园商业街」「郑大西门」「正弘汇美食」，列表出来后点底部按钮一键提取店铺。",
+                  text = "在下方地图搜索${activeCampus.label}周边餐厅或商圈，结果列表展开后点底部按钮一键提取店铺。",
                   style = MaterialTheme.typography.labelSmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -399,7 +439,7 @@ fun MapShopImportOverlay(
 
               Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 MapBrowseWebView(
-                  initialUrl = MapShopImporter.URL_AMAP_ZZU_SEARCH,
+                  initialUrl = mapUrl,
                   onWebViewReady = { mapWebViewRef = it },
                   onUrlChanged = { mapUrl = it },
                   onProgressChanged = { mapProgress = it },
@@ -412,7 +452,7 @@ fun MapShopImportOverlay(
                   onClick = {
                     val wv = mapWebViewRef ?: return@Button
                     wv.evaluateJavascript(MapShopImporter.MAP_SHOP_EXTRACT_JS) { raw ->
-                      val list = MapShopImporter.parseExtractedWebShopsJson(raw.orEmpty())
+                      val list = MapShopImporter.parseExtractedWebShopsJson(raw.orEmpty(), campus = activeCampus)
                       if (list.isEmpty()) {
                         message = "当前地图页暂未识别到店铺卡片（请等搜索结果展开后再点，或切「口令/Key导入」粘贴分享）。"
                       } else {
@@ -449,7 +489,7 @@ fun MapShopImportOverlay(
                   Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("1. 粘贴高德 / 美团 / 大众点评分享或店铺清单", fontWeight = FontWeight.Bold)
                     Text(
-                      text = "支持直接粘贴高德/美团分享文案，或每行写一家店：\n荷园商业街蜜雪冰城  荷园东侧商业街  9元\n正弘汇霸王茶姬  正弘汇1楼  18元",
+                      text = "支持直接粘贴高德/美团分享文案（自动识别校区），或每行写一家店：\n东苑餐厅老式烩面  南校区东苑一楼  12元\n学一食堂手工蒸面  北校区学一食堂  11元",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -463,7 +503,7 @@ fun MapShopImportOverlay(
                     Button(
                       enabled = shareText.isNotBlank(),
                       onClick = {
-                        val parsed = MapShopImporter.parseSharedShopsFromText(shareText)
+                        val parsed = MapShopImporter.parseSharedShopsFromText(shareText, defaultCampus = activeCampus)
                         setCandidates(parsed, "分享文本解析")
                       },
                       modifier = Modifier.fillMaxWidth(),
@@ -482,7 +522,7 @@ fun MapShopImportOverlay(
                   Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("2. 高德开放平台 Web Key 精准拉取（可选）", fontWeight = FontWeight.Bold)
                     Text(
-                      text = "如果你有免费高德 Web 服务 Key，可直接调用官方周边搜索 API 拉取郑大主校区全量商业街餐厅。",
+                      text = "如果你有免费高德 Web 服务 Key，可直接调用官方周边搜索 API 拉取郑大${activeCampus.label}周边全量餐厅。",
                       style = MaterialTheme.typography.bodySmall,
                       color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -496,7 +536,7 @@ fun MapShopImportOverlay(
                     OutlinedTextField(
                       value = amapKeyword,
                       onValueChange = { amapKeyword = it },
-                      label = { Text("搜索关键词（如：商业街 奶茶 / 火锅）") },
+                      label = { Text("搜索关键词（如：${activeCampus.label} 奶茶 / 火锅）") },
                       singleLine = true,
                       modifier = Modifier.fillMaxWidth(),
                     )
@@ -504,9 +544,14 @@ fun MapShopImportOverlay(
                       enabled = amapKey.isNotBlank() && !isLoading,
                       onClick = {
                         isLoading = true
-                        message = "正在通过高德 API 拉取郑大周边真实店铺..."
+                        message = "正在通过高德 API 拉取郑大${activeCampus.label}周边真实店铺..."
                         scope.launch {
-                          val res = MapShopImporter.fetchRealShopsFromAmapKey(amapKey, amapKeyword, radiusMeters)
+                          val res = MapShopImporter.fetchRealShopsFromAmapKey(
+                            amapWebKey = amapKey,
+                            keyword = amapKeyword,
+                            radiusMeters = radiusMeters,
+                            campus = activeCampus,
+                          )
                           isLoading = false
                           res.onSuccess { list ->
                             setCandidates(list, "高德开放平台 API")
@@ -547,12 +592,13 @@ fun MapShopImportOverlay(
 private fun ShopCandidateList(
   spots: List<CanteenSpot>,
   checkedIds: MutableMap<String, Boolean>,
+  emptyHint: String = "点击上方按钮即可联网搜索郑州大学周边真实餐厅与商圈店铺",
   modifier: Modifier = Modifier,
 ) {
   if (spots.isEmpty()) {
     Box(modifier = modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
       Text(
-        text = "点击上方按钮即可联网搜索郑州大学主校区真实餐厅与商业街店铺",
+        text = emptyHint,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
@@ -662,6 +708,10 @@ private fun MapBrowseWebView(
         loadUrl(initialUrl)
         onWebViewReady(this)
       }
+    },
+    onRelease = { wv ->
+      wv.stopLoading()
+      wv.destroy()
     },
   )
 }

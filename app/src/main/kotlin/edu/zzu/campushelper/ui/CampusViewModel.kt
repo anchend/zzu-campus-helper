@@ -15,6 +15,7 @@ import edu.zzu.campushelper.model.DdlItem
 import edu.zzu.campushelper.model.GpaCourse
 import edu.zzu.campushelper.model.GpaMode
 import edu.zzu.campushelper.model.ThemeModeOption
+import edu.zzu.campushelper.model.ZzuCampus
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -54,12 +55,12 @@ class CampusViewModel(
 
   // --- Schedule ---
   fun setCurrentWeek(week: Int) {
-    mutate { it.copy(currentWeek = week.coerceIn(1, 20)) }
+    mutate { it.copy(currentWeek = week.coerceIn(1, 25)) }
   }
 
   fun setSemesterStartDate(isoDate: String) {
     val parsed = runCatching { LocalDate.parse(isoDate.trim()) }.getOrNull() ?: return
-    val computedWeek = ((ChronoUnit.DAYS.between(parsed, LocalDate.now()) / 7L) + 1L).toInt().coerceIn(1, 20)
+    val computedWeek = ((ChronoUnit.DAYS.between(parsed, LocalDate.now()) / 7L) + 1L).toInt().coerceIn(1, 25)
     mutate { it.copy(semesterStartDateIso = parsed.toString(), currentWeek = computedWeek) }
   }
 
@@ -93,8 +94,10 @@ class CampusViewModel(
       val next = if (replaceExisting) {
         imported
       } else {
-        val existingKeys = s.courses.map { "${it.name}|${it.dayOfWeek}|${it.startPeriod}" }.toSet()
-        s.courses + imported.filter { "${it.name}|${it.dayOfWeek}|${it.startPeriod}" !in existingKeys }
+        fun courseKey(c: CourseItem): String =
+          "${c.name.trim()}|${c.dayOfWeek}|${c.startPeriod}-${c.endPeriod}|${c.weekSignature()}|${c.location.trim()}"
+        val existingKeys = s.courses.map(::courseKey).toSet()
+        s.courses + imported.distinctBy(::courseKey).filter { courseKey(it) !in existingKeys }
       }
       s.copy(courses = next)
     }
@@ -214,14 +217,18 @@ class CampusViewModel(
       val next = if (replaceExisting) {
         imported
       } else {
-        val existingNames = s.gpaCourses.map { it.name }.toSet()
-        s.gpaCourses + imported.filter { it.name !in existingNames }
+        val existingNames = s.gpaCourses.map { it.name.trim() }.toSet()
+        s.gpaCourses + imported.distinctBy { it.name.trim() }.filter { it.name.trim() !in existingNames }
       }
       s.copy(gpaCourses = next)
     }
   }
 
   // --- Canteen ---
+  fun setSelectedCampus(campus: ZzuCampus) {
+    mutate { it.copy(selectedCampus = campus) }
+  }
+
   fun addCustomCanteenSpot(
     name: String,
     area: CampusArea,
@@ -235,8 +242,9 @@ class CampusViewModel(
       area = area,
       signatureDishes = signatureDishes.trim().ifEmpty { "自选招牌菜" },
       avgPrice = avgPrice.coerceIn(5, 200),
-      locationHint = locationHint.trim().ifEmpty { "${area.label}私藏推荐" },
+      locationHint = locationHint.trim().ifEmpty { "${area.campus.label} · ${area.label}私藏推荐" },
       isCustom = true,
+      campus = area.campus,
     )
     mutate { s -> s.copy(canteenSpots = listOf(spot) + s.canteenSpots) }
   }
@@ -251,10 +259,15 @@ class CampusViewModel(
     mutate { s -> s.copy(canteenSpots = s.canteenSpots.filterNot { it.id == id }) }
   }
 
-  fun restoreDefaultCanteenSpots() {
+  fun restoreDefaultCanteenSpots(campus: ZzuCampus? = null) {
     mutate { s ->
-      val existingNames = s.canteenSpots.map { it.name.trim() }.toSet()
-      val missing = CampusDefaults.defaultCanteenSpots().filter { it.name.trim() !in existingNames }
+      val targetDefaults = if (campus != null) {
+        CampusDefaults.defaultCanteenSpotsFor(campus)
+      } else {
+        CampusDefaults.defaultCanteenSpots()
+      }
+      val existingKeys = s.canteenSpots.map { "${it.resolvedCampus().name}|${it.name.trim()}" }.toSet()
+      val missing = targetDefaults.filter { "${it.resolvedCampus().name}|${it.name.trim()}" !in existingKeys }
       s.copy(canteenSpots = s.canteenSpots + missing)
     }
   }
@@ -262,8 +275,11 @@ class CampusViewModel(
   fun importCanteenSpots(imported: List<CanteenSpot>) {
     if (imported.isEmpty()) return
     mutate { s ->
-      val existingNames = s.canteenSpots.map { it.name.trim() }.toSet()
-      val fresh = imported.filter { it.name.trim() !in existingNames }
+      val existingKeys = s.canteenSpots.map { "${it.resolvedCampus().name}|${it.name.trim()}" }.toSet()
+      val fresh = imported
+        .map { it.copy(campus = it.area.campus) }
+        .distinctBy { "${it.resolvedCampus().name}|${it.name.trim()}" }
+        .filter { "${it.resolvedCampus().name}|${it.name.trim()}" !in existingKeys }
       s.copy(canteenSpots = fresh + s.canteenSpots)
     }
   }

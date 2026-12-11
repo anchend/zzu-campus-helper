@@ -1,6 +1,10 @@
 package edu.zzu.campushelper.ui.theme
 
+import android.graphics.Color as AndroidColor
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -9,10 +13,20 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import edu.zzu.campushelper.model.AppThemePalette
 import edu.zzu.campushelper.model.ThemeModeOption
+
+val LocalIsDarkTheme = compositionLocalOf { false }
+
+/** Bottom clearance (dp) occupied by the floating capsule nav bar + bottom system gesture inset. */
+val LocalBottomNavClearance = compositionLocalOf { 0.dp }
 
 private fun zzuCrimsonLight() = lightColorScheme(
   primary = ZzuCrimson,
@@ -31,9 +45,9 @@ private fun zzuCrimsonLight() = lightColorScheme(
   onBackground = OnSurfaceLight,
   surface = SurfaceLight,
   onSurface = OnSurfaceLight,
-  surfaceVariant = SurfaceContainerLight,
+  surfaceVariant = SurfaceContainerHighLight,
   onSurfaceVariant = OnSurfaceVariantLight,
-  surfaceContainerLow = Color.White,
+  surfaceContainerLow = SurfaceCardLight,
   surfaceContainer = SurfaceContainerLight,
   surfaceContainerHigh = SurfaceContainerHighLight,
   outlineVariant = OutlineVariantLight,
@@ -56,9 +70,9 @@ private fun zzuCrimsonDark() = darkColorScheme(
   onBackground = OnSurfaceDark,
   surface = SurfaceDark,
   onSurface = OnSurfaceDark,
-  surfaceVariant = SurfaceContainerDark,
+  surfaceVariant = SurfaceContainerHighDark,
   onSurfaceVariant = OnSurfaceVariantDark,
-  surfaceContainerLow = SurfaceContainerDark,
+  surfaceContainerLow = SurfaceCardDark,
   surfaceContainer = SurfaceContainerDark,
   surfaceContainerHigh = SurfaceContainerHighDark,
   outlineVariant = OutlineVariantDark,
@@ -77,16 +91,16 @@ private fun meihuTealLight() = lightColorScheme(
   onTertiary = Color.White,
   tertiaryContainer = Color(0xFFFFDDB8),
   onTertiaryContainer = Color(0xFF361D00),
-  background = Color(0xFFF5FAFA),
-  onBackground = Color(0xFF171D1E),
-  surface = Color(0xFFF5FAFA),
-  onSurface = Color(0xFF171D1E),
-  surfaceVariant = Color(0xFFE7F0F1),
-  onSurfaceVariant = Color(0xFF3F484A),
-  surfaceContainerLow = Color.White,
-  surfaceContainer = Color(0xFFECF3F4),
-  surfaceContainerHigh = Color(0xFFE2ECEE),
-  outlineVariant = Color(0xFFBFC8CA),
+  background = SurfaceLight,
+  onBackground = OnSurfaceLight,
+  surface = SurfaceLight,
+  onSurface = OnSurfaceLight,
+  surfaceVariant = SurfaceContainerHighLight,
+  onSurfaceVariant = OnSurfaceVariantLight,
+  surfaceContainerLow = SurfaceCardLight,
+  surfaceContainer = SurfaceContainerLight,
+  surfaceContainerHigh = SurfaceContainerHighLight,
+  outlineVariant = OutlineVariantLight,
 )
 
 private fun meihuTealDark() = darkColorScheme(
@@ -102,16 +116,16 @@ private fun meihuTealDark() = darkColorScheme(
   onTertiary = Color(0xFF573100),
   tertiaryContainer = Color(0xFF7C4700),
   onTertiaryContainer = Color(0xFFFFDDB8),
-  background = Color(0xFF0F1415),
-  onBackground = Color(0xFFDFE3E4),
-  surface = Color(0xFF0F1415),
-  onSurface = Color(0xFFDFE3E4),
-  surfaceVariant = Color(0xFF1B2223),
-  onSurfaceVariant = Color(0xFFBFC8CA),
-  surfaceContainerLow = Color(0xFF171D1E),
-  surfaceContainer = Color(0xFF1B2223),
-  surfaceContainerHigh = Color(0xFF252D2E),
-  outlineVariant = Color(0xFF3F484A),
+  background = SurfaceDark,
+  onBackground = OnSurfaceDark,
+  surface = SurfaceDark,
+  onSurface = OnSurfaceDark,
+  surfaceVariant = SurfaceContainerHighDark,
+  onSurfaceVariant = OnSurfaceVariantDark,
+  surfaceContainerLow = SurfaceCardDark,
+  surfaceContainer = SurfaceContainerDark,
+  surfaceContainerHigh = SurfaceContainerHighDark,
+  outlineVariant = OutlineVariantDark,
 )
 
 private fun ginkgoGoldLight() = lightColorScheme(
@@ -127,16 +141,16 @@ private fun ginkgoGoldLight() = lightColorScheme(
   onTertiary = Color.White,
   tertiaryContainer = Color(0xFFC6EFE4),
   onTertiaryContainer = Color(0xFF00211A),
-  background = Color(0xFFFCF9F4),
-  onBackground = Color(0xFF1F1B16),
-  surface = Color(0xFFFCF9F4),
-  onSurface = Color(0xFF1F1B16),
-  surfaceVariant = Color(0xFFF3ECE2),
-  onSurfaceVariant = Color(0xFF504538),
-  surfaceContainerLow = Color.White,
-  surfaceContainer = Color(0xFFF5EFE6),
-  surfaceContainerHigh = Color(0xFFEDE5DA),
-  outlineVariant = Color(0xFFD5C4B2),
+  background = SurfaceLight,
+  onBackground = OnSurfaceLight,
+  surface = SurfaceLight,
+  onSurface = OnSurfaceLight,
+  surfaceVariant = SurfaceContainerHighLight,
+  onSurfaceVariant = OnSurfaceVariantLight,
+  surfaceContainerLow = SurfaceCardLight,
+  surfaceContainer = SurfaceContainerLight,
+  surfaceContainerHigh = SurfaceContainerHighLight,
+  outlineVariant = OutlineVariantLight,
 )
 
 private fun ginkgoGoldDark() = darkColorScheme(
@@ -152,16 +166,16 @@ private fun ginkgoGoldDark() = darkColorScheme(
   onTertiary = Color(0xFF00382E),
   tertiaryContainer = Color(0xFF005144),
   onTertiaryContainer = Color(0xFFC6EFE4),
-  background = Color(0xFF17130E),
-  onBackground = Color(0xFFEBE1D6),
-  surface = Color(0xFF17130E),
-  onSurface = Color(0xFFEBE1D6),
-  surfaceVariant = Color(0xFF241E17),
-  onSurfaceVariant = Color(0xFFD5C4B2),
-  surfaceContainerLow = Color(0xFF1F1A14),
-  surfaceContainer = Color(0xFF241E17),
-  surfaceContainerHigh = Color(0xFF2E271E),
-  outlineVariant = Color(0xFF504538),
+  background = SurfaceDark,
+  onBackground = OnSurfaceDark,
+  surface = SurfaceDark,
+  onSurface = OnSurfaceDark,
+  surfaceVariant = SurfaceContainerHighDark,
+  onSurfaceVariant = OnSurfaceVariantDark,
+  surfaceContainerLow = SurfaceCardDark,
+  surfaceContainer = SurfaceContainerDark,
+  surfaceContainerHigh = SurfaceContainerHighDark,
+  outlineVariant = OutlineVariantDark,
 )
 
 private fun lotusSakuraLight() = lightColorScheme(
@@ -177,16 +191,16 @@ private fun lotusSakuraLight() = lightColorScheme(
   onTertiary = Color.White,
   tertiaryContainer = Color(0xFFC5F2DB),
   onTertiaryContainer = Color(0xFF002114),
-  background = Color(0xFFFDF8FA),
-  onBackground = Color(0xFF201A1C),
-  surface = Color(0xFFFDF8FA),
-  onSurface = Color(0xFF201A1C),
-  surfaceVariant = Color(0xFFF4EBF0),
-  onSurfaceVariant = Color(0xFF524349),
-  surfaceContainerLow = Color.White,
-  surfaceContainer = Color(0xFFF6EEF2),
-  surfaceContainerHigh = Color(0xFFEEE3E8),
-  outlineVariant = Color(0xFFD8C1CA),
+  background = SurfaceLight,
+  onBackground = OnSurfaceLight,
+  surface = SurfaceLight,
+  onSurface = OnSurfaceLight,
+  surfaceVariant = SurfaceContainerHighLight,
+  onSurfaceVariant = OnSurfaceVariantLight,
+  surfaceContainerLow = SurfaceCardLight,
+  surfaceContainer = SurfaceContainerLight,
+  surfaceContainerHigh = SurfaceContainerHighLight,
+  outlineVariant = OutlineVariantLight,
 )
 
 private fun lotusSakuraDark() = darkColorScheme(
@@ -202,16 +216,16 @@ private fun lotusSakuraDark() = darkColorScheme(
   onTertiary = Color(0xFF003825),
   tertiaryContainer = Color(0xFF18513A),
   onTertiaryContainer = Color(0xFFC5F2DB),
-  background = Color(0xFF161114),
-  onBackground = Color(0xFFECE0E4),
-  surface = Color(0xFF161114),
-  onSurface = Color(0xFFECE0E4),
-  surfaceVariant = Color(0xFF231B20),
-  onSurfaceVariant = Color(0xFFD8C1CA),
-  surfaceContainerLow = Color(0xFF1E171B),
-  surfaceContainer = Color(0xFF231B20),
-  surfaceContainerHigh = Color(0xFF2D2329),
-  outlineVariant = Color(0xFF524349),
+  background = SurfaceDark,
+  onBackground = OnSurfaceDark,
+  surface = SurfaceDark,
+  onSurface = OnSurfaceDark,
+  surfaceVariant = SurfaceContainerHighDark,
+  onSurfaceVariant = OnSurfaceVariantDark,
+  surfaceContainerLow = SurfaceCardDark,
+  surfaceContainer = SurfaceContainerDark,
+  surfaceContainerHigh = SurfaceContainerHighDark,
+  outlineVariant = OutlineVariantDark,
 )
 
 private fun libraryIndigoLight() = lightColorScheme(
@@ -227,16 +241,16 @@ private fun libraryIndigoLight() = lightColorScheme(
   onTertiary = Color.White,
   tertiaryContainer = Color(0xFFFFDEA8),
   onTertiaryContainer = Color(0xFF2E1A00),
-  background = Color(0xFFF7F9FD),
-  onBackground = Color(0xFF1A1C21),
-  surface = Color(0xFFF7F9FD),
-  onSurface = Color(0xFF1A1C21),
-  surfaceVariant = Color(0xFFE9EEF7),
-  onSurfaceVariant = Color(0xFF444752),
-  surfaceContainerLow = Color.White,
-  surfaceContainer = Color(0xFFEDF1F9),
-  surfaceContainerHigh = Color(0xFFE3E8F2),
-  outlineVariant = Color(0xFFC4C8D6),
+  background = SurfaceLight,
+  onBackground = OnSurfaceLight,
+  surface = SurfaceLight,
+  onSurface = OnSurfaceLight,
+  surfaceVariant = SurfaceContainerHighLight,
+  onSurfaceVariant = OnSurfaceVariantLight,
+  surfaceContainerLow = SurfaceCardLight,
+  surfaceContainer = SurfaceContainerLight,
+  surfaceContainerHigh = SurfaceContainerHighLight,
+  outlineVariant = OutlineVariantLight,
 )
 
 private fun libraryIndigoDark() = darkColorScheme(
@@ -252,16 +266,16 @@ private fun libraryIndigoDark() = darkColorScheme(
   onTertiary = Color(0xFF4A2E00),
   tertiaryContainer = Color(0xFF6B4600),
   onTertiaryContainer = Color(0xFFFFDEA8),
-  background = Color(0xFF111318),
-  onBackground = Color(0xFFE2E3EB),
-  surface = Color(0xFF111318),
-  onSurface = Color(0xFFE2E3EB),
-  surfaceVariant = Color(0xFF1C2029),
-  onSurfaceVariant = Color(0xFFC4C8D6),
-  surfaceContainerLow = Color(0xFF181B23),
-  surfaceContainer = Color(0xFF1C2029),
-  surfaceContainerHigh = Color(0xFF262B36),
-  outlineVariant = Color(0xFF444752),
+  background = SurfaceDark,
+  onBackground = OnSurfaceDark,
+  surface = SurfaceDark,
+  onSurface = OnSurfaceDark,
+  surfaceVariant = SurfaceContainerHighDark,
+  onSurfaceVariant = OnSurfaceVariantDark,
+  surfaceContainerLow = SurfaceCardDark,
+  surfaceContainer = SurfaceContainerDark,
+  surfaceContainerHigh = SurfaceContainerHighDark,
+  outlineVariant = OutlineVariantDark,
 )
 
 private fun resolvePaletteScheme(palette: AppThemePalette, dark: Boolean): ColorScheme = when (palette) {
@@ -270,6 +284,28 @@ private fun resolvePaletteScheme(palette: AppThemePalette, dark: Boolean): Color
   AppThemePalette.GINKGO_GOLD -> if (dark) ginkgoGoldDark() else ginkgoGoldLight()
   AppThemePalette.LOTUS_SAKURA -> if (dark) lotusSakuraDark() else lotusSakuraLight()
   AppThemePalette.LIBRARY_INDIGO -> if (dark) libraryIndigoDark() else libraryIndigoLight()
+}
+
+private fun ColorScheme.withAppleSurfaceHierarchy(dark: Boolean): ColorScheme {
+  return if (dark) {
+    copy(
+      background = SurfaceDark,
+      surface = SurfaceDark,
+      surfaceContainerLow = SurfaceCardDark,
+      surfaceContainer = SurfaceContainerDark,
+      surfaceContainerHigh = SurfaceContainerHighDark,
+      outlineVariant = OutlineVariantDark,
+    )
+  } else {
+    copy(
+      background = SurfaceLight,
+      surface = SurfaceLight,
+      surfaceContainerLow = SurfaceCardLight,
+      surfaceContainer = SurfaceContainerLight,
+      surfaceContainerHigh = SurfaceContainerHighLight,
+      outlineVariant = OutlineVariantLight,
+    )
+  }
 }
 
 @Composable
@@ -285,17 +321,40 @@ fun ZzuCampusTheme(
     ThemeModeOption.DARK -> true
   }
 
+  val context = LocalContext.current
+  val view = LocalView.current
+
+  if (!view.isInEditMode) {
+    SideEffect {
+      val activity = context as? ComponentActivity ?: return@SideEffect
+      val barStyle = if (isDark) {
+        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+      } else {
+        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+      }
+      activity.enableEdgeToEdge(
+        statusBarStyle = barStyle,
+        navigationBarStyle = barStyle,
+      )
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        activity.window.isNavigationBarContrastEnforced = false
+      }
+    }
+  }
+
   val colorScheme = when {
     useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-      val context = LocalContext.current
-      if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+      val base = if (isDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+      base.withAppleSurfaceHierarchy(isDark)
     }
     else -> resolvePaletteScheme(palette, isDark)
   }
 
-  MaterialTheme(
-    colorScheme = colorScheme,
-    typography = Typography,
-    content = content,
-  )
+  CompositionLocalProvider(LocalIsDarkTheme provides isDark) {
+    MaterialTheme(
+      colorScheme = colorScheme,
+      typography = Typography,
+      content = content,
+    )
+  }
 }

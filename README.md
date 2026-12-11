@@ -3,9 +3,10 @@
 ![郑大助手 ZzuCampus Banner](docs/screenshots/banner.png)
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-v2.0.0-9B1B30?style=flat" alt="v2.0.0" />
   <img src="https://img.shields.io/badge/Platform-Android%208.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+" />
   <img src="https://img.shields.io/badge/Kotlin-2.3.20-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin" />
-  <img src="https://img.shields.io/badge/UI-Jetpack%20Compose%20%2B%20M3-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
+  <img src="https://img.shields.io/badge/UI-Compose%20%2B%20Liquid%20Glass-4285F4?logo=jetpackcompose&logoColor=white" alt="Jetpack Compose" />
   <a href="https://github.com/anchend/zzu-campus-helper/releases/latest"><img src="https://img.shields.io/github/v/release/anchend/zzu-campus-helper?color=0F6B75&label=Release" alt="Latest Release" /></a>
   <a href="https://github.com/anchend/zzu-campus-helper/stargazers"><img src="https://img.shields.io/github/stars/anchend/zzu-campus-helper?style=flat&color=9B1B30" alt="GitHub Stars" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" /></a>
@@ -13,23 +14,35 @@
 
 > **非官方声明**：本项目为学生个人开发与维护的开源 Android 应用，仅用于学习交流与校园日常辅助，与郑州大学官方无任何隶属或合作关系。
 
-一款面向郑州大学（主校区）学生的现代化校园助手 Android 应用，采用 **Kotlin + Jetpack Compose + Material 3** 构建，数据完全存储在本地设备，无需依赖自有后端服务。
+一款面向郑州大学（**主校区、南校区、北校区、东校区**）学生的现代化校园助手 Android 应用，采用 **Kotlin + Jetpack Compose + Material 3** 与纯原生 **Apple Liquid Glass** 视觉体系构建，零第三方 UI 依赖、无广告、100% 本地存储。
 
-## 主要功能
+### ✨ v2.0.0 重磅更新亮点
 
-- **课表管理**
-  - 按周次展示郑州大学主校区 1–10 节课程表，支持设置学期起始日期自动推算当前周次，支持单双周与手动增删改查。
-  - 支持通过内置 WebView 登录后本地解析教务系统课表，或通过粘贴文本 / 导入本地 HTML、CSV、TXT 文件导入课程。
+| 模块 | v2.0.0 升级内容 |
+| :--- | :--- |
+| **Apple Liquid Glass 界面** | 悬浮液态玻璃胶囊导航栏、定向镜面高光描边、API 31+ 硬件 `RenderEffect` 模糊（API 26–30 平滑降级）、流体弹簧动效、分级原生触感与全屏 Edge-to-Edge 穿透滚动 |
+| **四校区干饭转盘** | 覆盖 **主校区 / 南校区 / 北校区 / 东校区** 共 58 个真实食堂档口与周边商圈，顶部滑动分段切换、持久化记忆、按校区恢复默认及四校区地图搜店 |
+| **高精度教务抓课表** | 直抓郑大新版教务实时排课 JSON，精准支持断续周 / 单双混合周 / 调停课、无损实验教室名补全，确保「课表」与「全部课程」导入严格一致（零漏课、零加课） |
+| **全新桌面图标** | 珍珠白轻拟物陶瓷 + 郑大红 `ZZU` 徽章 + 眉湖青玻璃 + 暖金银杏叶自适应桌面图标 |
+
+## 主要功能（v2.0.0）
+
+- **全新 Apple 风格液态玻璃界面与桌面图标**
+  - 纯原生 Compose 零第三方依赖实现悬浮胶囊导航栏、Liquid Glass 定向镜面高光与 API 31+ `RenderEffect` 硬件模糊（API 26–30 平滑渐变降级）、流体弹簧动效、分级原生触感与全屏 Edge-to-Edge 沉浸滚动。
+  - 全新珍珠白轻拟物 + 郑大红 `ZZU` 徽章自适应桌面图标。
+- **课表管理（高精度教务抓取）**
+  - 按周次展示 1–10 节自适应全屏课表，支持 5 天 / 7 天视图切换、开学日期自动算周次与表头日期展示、精确断续周 / 单双混合周与同格多课排版。
+  - 内置 WebView 登录直抓郑大新版教务官方实时排课 JSON，自动过滤隐藏表格并无损补全实验课教室名，保证「课表」与「全部课程」页签导入严格一致、不漏课不加课；同时支持本地 HTML / CSV / TXT 文件与文本粘贴导入。
 - **DDL 追踪**
-  - 分类管理作业、实验、考试、竞赛/考证任务，自动计算倒计时并支持完成状态切换。
+  - 分类管理作业、实验、考试、竞赛/考证任务，自动计算倒计时、3 天内紧急预警并支持完成状态切换与撤销删除。
 - **绩点（GPA）计算与模拟**
-  - 内置**郑大 4.0 分段制**、**5.0 线性制**、**4.0 线性制**三种算法，支持结合历史已修学分与绩点计算累计 GPA。
+  - 内置**郑大 4.0 分段制**、**5.0 线性制**、**4.0 线性制**三种算法，支持结合历史已修学分与绩点计算累计 GPA，滑块调分自带整数分档触感与郑大提分冲档提示。
   - 支持从本地课表一键同步课程，或从教务成绩页面 / 文本解析导入。
-- **校园干饭抽签**
-  - 内置郑州大学主校区各生活区（荷园、柳园、菊园、松园）、校内商业街与周边餐饮参考库，支持按区域随机抽签与自定义添加。
-  - 支持通过公开的 OpenStreetMap Overpass API 拉取周边餐饮 POI、填写个人高德 Web 服务 Key 查询、内置地图网页提取或粘贴分享文本导入店铺。
+- **四校区校园干饭转盘**
+  - 完整覆盖郑州大学**主校区（科学大道 100 号）、南校区（大学北路 75 号）、北校区（文化路 97 号）、东校区（大学北路 40 号）**四校区 58 个真实食堂档口与周边商圈，支持顶部滑动切换栏持久化切换与按校区恢复默认。
+  - 支持四校区 OpenStreetMap Overpass API 实时搜店、个人高德 Web 服务 Key 拉取、内置高德/百度网页抓店与自动识别校区的分享文案导入。
 - **个性化主题**
-  - 提供 5 套校园灵感配色（郑大红、眉湖青、银杏金、荷韵粉、博雅蓝），支持浅色 / 深色 / 跟随系统，以及 Android 12+ Material You 动态取色。
+  - 提供 5 套校园灵感配色（郑大红、眉湖青、银杏金、荷韵粉、博雅蓝），支持浅色 / 深色 / 跟随系统，以及 Android 12+ Material You 动态取色，配合应用内弹簧下拉主题面板。
 
 ## 界面预览
 
@@ -48,8 +61,8 @@
       <b>GPA 绩点模拟</b>
     </td>
     <td align="center" width="20%">
-      <img src="docs/screenshots/canteen.png" alt="主校区干饭转盘" width="100%" /><br />
-      <b>主校区干饭转盘</b>
+      <img src="docs/screenshots/canteen.png" alt="四校区干饭转盘" width="100%" /><br />
+      <b>干饭转盘（四校区）</b>
     </td>
     <td align="center" width="20%">
       <img src="docs/screenshots/theme.png" alt="个性主题外观" width="100%" /><br />
@@ -58,7 +71,12 @@
   </tr>
 </table>
 
-> 注：以上界面均为实机截图脱敏/示例数据展示。
+> 注：以上截图为脱敏示例数据展示；**v2.0.0** 已全面升级为 Apple Liquid Glass 悬浮胶囊界面、四校区食堂切换与新版 `ZZU` 桌面图标，老版本用户可直接覆盖安装无损升级数据。
+
+## 更新日志
+
+- **v2.0.0**（最新）：全面升级 Apple Liquid Glass 视觉与弹簧触感体系；新增郑州大学南/北/东三校区共 58 个真实食堂档口与切换栏；重构新版教务抓课引擎（支持断续周/单双混合周与无损实验补全，零漏课零加课）；更换新版 `ZZU` 轻拟物桌面图标；修复全面屏底部导航安全区、转盘筛选竞态等细节问题。
+- **v1.0.0**：首个开源版本，提供周课表、教务导入、DDL 倒计时墙、三制式 GPA 模拟器、主校区干饭转盘与 5 套校园配色主题。
 
 ## 技术栈
 
@@ -70,7 +88,7 @@
 
 ## 下载与安装
 
-前往 [**Releases 页面**](https://github.com/anchend/zzu-campus-helper/releases/latest) 下载最新版本的 `ZzuCampus-v1.0.0.apk`，支持 **Android 8.0 及以上**设备直接安装。
+前往 [**Releases 页面**](https://github.com/anchend/zzu-campus-helper/releases/latest) 下载最新版本的 `ZzuCampus-v2.0.0.apk`，支持 **Android 8.0 及以上**设备直接安装。
 
 > 如系统提示“未知来源应用”，请在系统安装提示中选择允许安装（本项目完全开源、无广告、不联网上传任何个人凭证）。
 
@@ -115,6 +133,7 @@ app/src/
 │   │   └── MapShopImporter.kt       # 地图与分享文本店铺导入器
 │   └── ui/
 │       ├── CampusViewModel.kt       # 状态管理
+│       ├── apple/                   # Apple 液态玻璃、弹簧动效与分级触感组件
 │       ├── schedule/                # 课表页面
 │       ├── ddl/                     # DDL 页面
 │       ├── gpa/                     # 绩点计算页面

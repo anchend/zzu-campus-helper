@@ -20,15 +20,38 @@ data class CourseItem(
   val endWeek: Int = 18,
   val weekParity: Int = 0, // 0 = 全周, 1 = 单周, 2 = 双周
   val weeksLabel: String = "", // 可选原始周次描述，如 "1-2,5-10周" 或 "2-16(双)周"
+  val activeWeeks: List<Int> = emptyList(), // 精确周次列表（支持断续周、单双混合周与临时调课）
   val credit: Double = 3.0,
   val colorIndex: Int = 0,
 ) {
+  fun resolvedActiveWeeks(): Set<Int> {
+    if (activeWeeks.isNotEmpty()) {
+      return activeWeeks.filter { it in 1..25 }.toSet()
+    }
+    if (weeksLabel.isNotBlank()) {
+      val parsed = ZzuScheduleMeta.parseActiveWeeks(weeksLabel)
+      if (parsed.isNotEmpty()) return parsed.toSet()
+    }
+    return emptySet()
+  }
+
   fun isActiveInWeek(week: Int): Boolean {
+    val exact = resolvedActiveWeeks()
+    if (exact.isNotEmpty()) return week in exact
     if (week !in startWeek..endWeek) return false
     return when (weekParity) {
       1 -> week % 2 == 1
       2 -> week % 2 == 0
       else -> true
+    }
+  }
+
+  fun weekSignature(): String {
+    val exact = resolvedActiveWeeks()
+    return if (exact.isNotEmpty()) {
+      exact.sorted().joinToString(",")
+    } else {
+      "$startWeek-$endWeek:$weekParity"
     }
   }
 }
@@ -166,13 +189,101 @@ object GpaCalculator {
 }
 
 @Serializable
-enum class CampusArea(val label: String) {
-  HEYUAN("荷园"),
-  LIUYUAN("柳园"),
-  JUYUAN("菊园"),
-  SONGYUAN("松园"),
-  COMMERCIAL_STREET("商业街"),
-  OFF_CAMPUS("校外/正弘汇"),
+enum class ZzuCampus(
+  val label: String,
+  val shortLabel: String,
+  val address: String,
+  val subtitle: String,
+  val lat: Double,
+  val lon: Double,
+  val amapKeyword: String,
+  val baiduKeyword: String,
+) {
+  MAIN(
+    label = "主校区",
+    shortLabel = "主校区",
+    address = "科学大道 100 号",
+    subtitle = "荷园 · 柳园 · 菊园 · 松园 · 商业街 · 正弘汇",
+    lat = 34.8170,
+    lon = 113.5360,
+    amapKeyword = "郑州大学主校区商业街美食",
+    baiduKeyword = "郑州大学主校区美食",
+  ),
+  SOUTH(
+    label = "南校区",
+    shortLabel = "南校区",
+    address = "大学北路 75 号",
+    subtitle = "东苑 · 园中苑 · 学苑/清真 · 大学路商圈",
+    lat = 34.7430,
+    lon = 113.6388,
+    amapKeyword = "郑州大学南校区美食",
+    baiduKeyword = "郑州大学南校区美食",
+  ),
+  NORTH(
+    label = "北校区",
+    shortLabel = "北校区",
+    address = "文化路 97 号",
+    subtitle = "学一 · 学二 · 学三/清真 · 美食广场 · 文化路商圈",
+    lat = 34.7817,
+    lon = 113.6627,
+    amapKeyword = "郑州大学北校区文化路美食",
+    baiduKeyword = "郑州大学北校区美食",
+  ),
+  EAST(
+    label = "东校区",
+    shortLabel = "东校区",
+    address = "大学北路 40 号",
+    subtitle = "一楼教工/基础 · 二楼学生 · 三楼美食广场 · 医学院商圈",
+    lat = 34.7570,
+    lon = 113.6520,
+    amapKeyword = "郑州大学东校区医学院美食",
+    baiduKeyword = "郑州大学东校区美食",
+  ),
+}
+
+@Serializable
+enum class CampusArea(
+  val label: String,
+  val campus: ZzuCampus = ZzuCampus.MAIN,
+) {
+  // 主校区（科学大道 100 号）
+  HEYUAN("荷园", ZzuCampus.MAIN),
+  LIUYUAN("柳园", ZzuCampus.MAIN),
+  JUYUAN("菊园", ZzuCampus.MAIN),
+  SONGYUAN("松园", ZzuCampus.MAIN),
+  COMMERCIAL_STREET("商业街", ZzuCampus.MAIN),
+  OFF_CAMPUS("校外/正弘汇", ZzuCampus.MAIN),
+
+  // 南校区（大学北路 75 号）
+  SOUTH_DONGYUAN("东苑餐厅", ZzuCampus.SOUTH),
+  SOUTH_YUANZHONGYUAN("园中苑", ZzuCampus.SOUTH),
+  SOUTH_XUEYUAN("学苑/清真", ZzuCampus.SOUTH),
+  SOUTH_OFF_CAMPUS("大学路商圈", ZzuCampus.SOUTH),
+
+  // 北校区（文化路 97 号）
+  NORTH_XUEYI("学一食堂", ZzuCampus.NORTH),
+  NORTH_XUEER("学二食堂", ZzuCampus.NORTH),
+  NORTH_XUESAN_HALAL("学三/清真", ZzuCampus.NORTH),
+  NORTH_FOOD_PLAZA("美食广场", ZzuCampus.NORTH),
+  NORTH_OFF_CAMPUS("文化路商圈", ZzuCampus.NORTH),
+
+  // 东校区（大学北路 40 号）
+  EAST_FLOOR1("一楼餐厅", ZzuCampus.EAST),
+  EAST_FLOOR2("二楼学生餐厅", ZzuCampus.EAST),
+  EAST_PLAZA3("三楼美食广场", ZzuCampus.EAST),
+  EAST_OFF_CAMPUS("医学院商圈", ZzuCampus.EAST),
+  ;
+
+  companion object {
+    fun areasFor(campus: ZzuCampus): List<CampusArea> = entries.filter { it.campus == campus }
+
+    fun defaultCustomAreaFor(campus: ZzuCampus): CampusArea = when (campus) {
+      ZzuCampus.MAIN -> COMMERCIAL_STREET
+      ZzuCampus.SOUTH -> SOUTH_OFF_CAMPUS
+      ZzuCampus.NORTH -> NORTH_FOOD_PLAZA
+      ZzuCampus.EAST -> EAST_PLAZA3
+    }
+  }
 }
 
 @Serializable
@@ -205,13 +316,17 @@ data class CanteenSpot(
   val locationHint: String,
   val windowInfo: String = "",
   val isCustom: Boolean = false,
-)
+  val campus: ZzuCampus = ZzuCampus.MAIN,
+) {
+  fun resolvedCampus(): ZzuCampus = area.campus
+}
 
 @Serializable
 data class CampusDataState(
-  val schemaVersion: Int = 3,
+  val schemaVersion: Int = 4,
   val currentWeek: Int = 15,
   val semesterStartDateIso: String = "",
+  val selectedCampus: ZzuCampus = ZzuCampus.MAIN,
   val themePalette: AppThemePalette = AppThemePalette.ZZU_CRIMSON,
   val themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
   val useDynamicColor: Boolean = false,
@@ -273,5 +388,113 @@ object ZzuScheduleMeta {
   fun periodStartLabel(period: Int): String {
     val slot = periodSlots.firstOrNull { it.period == period } ?: return ""
     return "%02d:%02d".format(slot.startTime.hour, slot.startTime.minute)
+  }
+
+  /**
+   * 精确解析各类高校周次表达式，按分段分别处理单双周与断续周：
+   * 支持 "1~16周"、"2~16(双)周"、"1~5(单),6~16(双)周"、"1~13,15~16周"、"14周"、"第3、5、7周" 等。
+   */
+  fun parseActiveWeeks(expr: String): List<Int> {
+    val normalized = expr
+      .replace("（", "(")
+      .replace("）", ")")
+      .replace("～", "-")
+      .replace("~", "-")
+      .replace("—", "-")
+      .replace("–", "-")
+      .replace("至", "-")
+      .replace("到", "-")
+      .replace("，", ",")
+      .replace("、", ",")
+      .replace("；", ",")
+      .replace(";", ",")
+      .replace("第", "")
+      .replace(Regex("\\s+"), "")
+      .trim()
+    if (normalized.isBlank()) return emptyList()
+
+    val result = linkedSetOf<Int>()
+    val rangeRegex = Regex("""(\d{1,2})-(\d{1,2})""")
+    val singleRegex = Regex("""\d{1,2}""")
+
+    for (rawSeg in normalized.split(",")) {
+      val seg = rawSeg.trim()
+      if (seg.isEmpty()) continue
+      val segParity = when {
+        seg.contains("单") -> 1
+        seg.contains("双") -> 2
+        else -> 0
+      }
+      val cleanSeg = seg
+        .replace("单", "")
+        .replace("双", "")
+        .replace("周", "")
+        .replace("(", "")
+        .replace(")", "")
+      val rangeMatch = rangeRegex.find(cleanSeg)
+      if (rangeMatch != null) {
+        val a = rangeMatch.groupValues[1].toIntOrNull()?.coerceIn(1, 25) ?: continue
+        val b = rangeMatch.groupValues[2].toIntOrNull()?.coerceIn(1, 25) ?: continue
+        val lo = minOf(a, b)
+        val hi = maxOf(a, b)
+        for (w in lo..hi) {
+          val ok = when (segParity) {
+            1 -> w % 2 == 1
+            2 -> w % 2 == 0
+            else -> true
+          }
+          if (ok) result.add(w)
+        }
+      } else {
+        singleRegex.findAll(cleanSeg).forEach { m ->
+          val w = m.value.toIntOrNull()
+          if (w != null && w in 1..25) result.add(w)
+        }
+      }
+    }
+    return result.sorted()
+  }
+
+  /**
+   * 将精确周次列表压缩为简洁可读标签（如 [1..13, 15..16] -> "1-13,15-16周"，[2,4,6,8] -> "2-8(双)周"）。
+   */
+  fun formatActiveWeeksLabel(weeks: List<Int>): String {
+    val sorted = weeks.filter { it in 1..25 }.distinct().sorted()
+    if (sorted.isEmpty()) return ""
+    if (sorted.size == 1) return "${sorted[0]}周"
+
+    val allOdd = sorted.size >= 3 && sorted.all { it % 2 == 1 } &&
+      (sorted.first()..sorted.last() step 2).toList() == sorted
+    if (allOdd) return "${sorted.first()}-${sorted.last()}(单)周"
+
+    val allEven = sorted.size >= 3 && sorted.all { it % 2 == 0 } &&
+      (sorted.first()..sorted.last() step 2).toList() == sorted
+    if (allEven) return "${sorted.first()}-${sorted.last()}(双)周"
+
+    val parts = mutableListOf<String>()
+    var runStart = sorted[0]
+    var prev = sorted[0]
+    for (i in 1 until sorted.size) {
+      val cur = sorted[i]
+      if (cur == prev + 1) {
+        prev = cur
+      } else {
+        parts += if (runStart == prev) "$runStart" else "$runStart-$prev"
+        runStart = cur
+        prev = cur
+      }
+    }
+    parts += if (runStart == prev) "$runStart" else "$runStart-$prev"
+    return parts.joinToString(",") + "周"
+  }
+
+  /**
+   * 计算指定周次的周一到周日日期列表（用于课表表头展示具体日期）。
+   */
+  fun weekDates(semesterStartDateIso: String, week: Int): List<LocalDate>? {
+    if (semesterStartDateIso.isBlank()) return null
+    val start = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull() ?: return null
+    val weekStart = start.plusWeeks((week - 1).toLong())
+    return List(7) { offset -> weekStart.plusDays(offset.toLong()) }
   }
 }

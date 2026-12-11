@@ -1,7 +1,11 @@
 package edu.zzu.campushelper.ui.ddl
 
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -9,16 +13,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -32,12 +39,8 @@ import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -56,12 +59,27 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import edu.zzu.campushelper.model.DdlCategory
 import edu.zzu.campushelper.model.DdlItem
+import edu.zzu.campushelper.ui.apple.AppleHairlineDivider
+import edu.zzu.campushelper.ui.apple.AppleHapticType
+import edu.zzu.campushelper.ui.apple.LiquidGlassSurface
+import edu.zzu.campushelper.ui.apple.bounceClick
+import edu.zzu.campushelper.ui.apple.rememberAppleHaptics
+import edu.zzu.campushelper.ui.theme.LocalBottomNavClearance
+import edu.zzu.campushelper.ui.theme.LocalIsDarkTheme
+import edu.zzu.campushelper.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.util.UUID
@@ -82,6 +100,11 @@ fun DdlScreen(
 
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
+  val haptics = rememberAppleHaptics()
+  val isDark = LocalIsDarkTheme.current
+  val bottomNavClearance = LocalBottomNavClearance.current
+  val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+  val listState = rememberLazyListState()
   val today = remember { LocalDate.now() }
 
   val activeDdls = remember(ddls) { ddls.filterNot { it.isDone } }
@@ -96,157 +119,266 @@ fun DdlScreen(
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
+    containerColor = Color.Transparent,
     contentWindowInsets = WindowInsets(0),
-    snackbarHost = { SnackbarHost(snackbarHostState) },
-    floatingActionButton = {
-      FloatingActionButton(
-        onClick = {
-          editingItem = null
-          showEditorDialog = true
-        },
-        containerColor = MaterialTheme.colorScheme.primary,
-        contentColor = MaterialTheme.colorScheme.onPrimary,
-      ) {
-        Icon(Icons.Rounded.Add, contentDescription = "新增 DDL")
-      }
+    snackbarHost = {
+      SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier.padding(bottom = bottomNavClearance),
+      )
     },
   ) { innerPadding ->
-    LazyColumn(
+    Box(
       modifier = Modifier
         .fillMaxSize()
-        .statusBarsPadding()
-        .padding(innerPadding)
-        .padding(horizontal = 16.dp),
-      contentPadding = PaddingValues(top = 10.dp, bottom = 92.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
+        .padding(innerPadding),
     ) {
-      item {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Column(modifier = Modifier.weight(1f)) {
-            Text(
-              text = "DDL 倒计时墙",
-              style = MaterialTheme.typography.titleLarge,
-              fontWeight = FontWeight.Bold,
+      LazyColumn(
+        state = listState,
+        modifier = Modifier
+          .fillMaxSize()
+          .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(
+          top = statusBarTop + 12.dp,
+          bottom = bottomNavClearance + 78.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        item {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f)) {
+              Text(
+                text = "DDL 倒计时墙",
+                style = MaterialTheme.typography.headlineSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              Spacer(Modifier.height(2.dp))
+              Text(
+                text = "点击任意卡片可编辑详情，作业与考试统一追踪",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
+            Spacer(Modifier.width(10.dp))
+            LiquidGlassSurface(
+              shape = CircleShape,
+              elevation = if (isDark) 10.dp else 8.dp,
+              blurRadius = 14.dp,
+              modifier = Modifier
+                .size(40.dp)
+                .bounceClick(
+                  pressedScale = 0.92f,
+                  haptic = AppleHapticType.CONFIRM,
+                  onClick = onOpenThemePicker,
+                ),
+            ) {
+              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(
+                  Icons.Rounded.Palette,
+                  contentDescription = "切换主题配色",
+                  tint = MaterialTheme.colorScheme.onSurface,
+                  modifier = Modifier.size(20.dp),
+                )
+              }
+            }
+          }
+
+          Spacer(Modifier.height(14.dp))
+
+          // 3 Elevated Apple Stat Tiles
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+          ) {
+            StatTile(
+              label = "进行中",
+              value = "${activeDdls.size}",
+              accentColor = MaterialTheme.colorScheme.secondary,
+              highlighted = false,
+              modifier = Modifier.weight(1f),
             )
-            Text(
-              text = "点击任意卡片可编辑详情，作业与考试统一追踪",
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            StatTile(
+              label = "3天内紧急",
+              value = "$urgentCount",
+              accentColor = MaterialTheme.colorScheme.primary,
+              highlighted = urgentCount > 0,
+              modifier = Modifier.weight(1f),
+            )
+            StatTile(
+              label = "已完成",
+              value = "$doneCount",
+              accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+              highlighted = false,
+              modifier = Modifier.weight(1f),
             )
           }
-          IconButton(onClick = onOpenThemePicker) {
-            Icon(Icons.Rounded.Palette, contentDescription = "切换主题配色")
+
+          Spacer(Modifier.height(12.dp))
+
+          FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            DdlFilterPill(
+              label = "全部",
+              selected = selectedCategory == null,
+              onClick = { selectedCategory = null },
+            )
+            DdlCategory.entries.forEach { cat ->
+              DdlFilterPill(
+                label = cat.label,
+                selected = selectedCategory == cat,
+                onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
+              )
+            }
           }
         }
-        Spacer(Modifier.height(12.dp))
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-          StatTile(
-            label = "进行中",
-            value = "${activeDdls.size}",
-            containerColor = MaterialTheme.colorScheme.secondaryContainer,
-            contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-            modifier = Modifier.weight(1f),
-          )
-          StatTile(
-            label = "3天内紧急",
-            value = "$urgentCount",
-            containerColor = if (urgentCount > 0) {
-              MaterialTheme.colorScheme.primaryContainer
-            } else {
-              MaterialTheme.colorScheme.surfaceContainerHigh
-            },
-            contentColor = if (urgentCount > 0) {
-              MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-              MaterialTheme.colorScheme.onSurface
-            },
-            modifier = Modifier.weight(1f),
-          )
-          StatTile(
-            label = "已完成",
-            value = "$doneCount",
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            contentColor = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(1f),
-          )
-        }
-        Spacer(Modifier.height(10.dp))
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          FilterChip(
-            selected = selectedCategory == null,
-            onClick = { selectedCategory = null },
-            label = { Text("全部") },
-          )
-          DdlCategory.entries.forEach { cat ->
-            FilterChip(
-              selected = selectedCategory == cat,
-              onClick = { selectedCategory = if (selectedCategory == cat) null else cat },
-              label = { Text(cat.label) },
+
+        if (filtered.isEmpty()) {
+          item {
+            val emptyShape = RoundedCornerShape(20.dp)
+            Surface(
+              modifier = Modifier
+                .fillMaxWidth()
+                .shadow(
+                  elevation = if (isDark) 0.dp else 4.dp,
+                  shape = emptyShape,
+                  ambientColor = Color.Black.copy(alpha = 0.06f),
+                  spotColor = Color.Black.copy(alpha = 0.06f),
+                )
+                .then(
+                  if (isDark) {
+                    Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), emptyShape)
+                  } else {
+                    Modifier
+                  },
+                ),
+              shape = emptyShape,
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              tonalElevation = 0.dp,
+            ) {
+              Column(
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .padding(32.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+              ) {
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.18f else 0.10f)),
+                ) {
+                  Icon(
+                    Icons.AutoMirrored.Rounded.EventNote,
+                    contentDescription = null,
+                    modifier = Modifier.size(26.dp),
+                    tint = MaterialTheme.colorScheme.primary,
+                  )
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                  text = "当前分类下没有待办 DDL",
+                  style = MaterialTheme.typography.titleSmall,
+                  color = MaterialTheme.colorScheme.onSurface,
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                  text = "点右下角 + 记录下一个实验报告或期末考试吧",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              }
+            }
+          }
+        } else {
+          items(filtered, key = { it.id }) { item ->
+            DdlCard(
+              item = item,
+              daysRemaining = item.daysRemaining(today),
+              onEdit = {
+                editingItem = item
+                showEditorDialog = true
+              },
+              onToggleDone = {
+                if (item.isDone) haptics.tick() else haptics.confirm()
+                onToggleDone(item.id)
+              },
+              onDelete = {
+                haptics.reject()
+                val deleted = item
+                onDeleteDdl(deleted.id)
+                scope.launch {
+                  val res = snackbarHostState.showSnackbar(
+                    message = "已删除「${deleted.title}」",
+                    actionLabel = "撤销",
+                    duration = SnackbarDuration.Short,
+                  )
+                  if (res == SnackbarResult.ActionPerformed) {
+                    haptics.confirm()
+                    onSaveDdl(deleted)
+                  }
+                }
+              },
             )
           }
         }
       }
 
-      if (filtered.isEmpty()) {
-        item {
-          Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-          ) {
-            Column(
-              modifier = Modifier
-                .fillMaxWidth()
-                .padding(28.dp),
-              horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-              Icon(
-                Icons.AutoMirrored.Rounded.EventNote,
-                contentDescription = null,
-                modifier = Modifier.size(36.dp),
-                tint = MaterialTheme.colorScheme.primary,
-              )
-              Spacer(Modifier.height(8.dp))
-              Text("当前分类下没有待办 DDL", fontWeight = FontWeight.Medium)
-              Text(
-                "点右下角 + 记录下一个实验报告或期末考试吧",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-        }
-      } else {
-        items(filtered, key = { it.id }) { item ->
-          DdlCard(
-            item = item,
-            daysRemaining = item.daysRemaining(today),
-            onEdit = {
-              editingItem = item
+      // Subtle Top Edge Fade under transparent status bar when scrolled
+      if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
+        Box(
+          modifier = Modifier
+            .align(Alignment.TopCenter)
+            .fillMaxWidth()
+            .height(statusBarTop + 18.dp)
+            .background(
+              brush = Brush.verticalGradient(
+                colors = listOf(
+                  MaterialTheme.colorScheme.background.copy(alpha = 0.88f),
+                  Color.Transparent,
+                ),
+              ),
+            ),
+        )
+      }
+
+      // Floating Liquid Glass Add Button (harmoniously above the floating nav bar)
+      LiquidGlassSurface(
+        shape = CircleShape,
+        elevation = if (isDark) 16.dp else 12.dp,
+        blurRadius = 16.dp,
+        modifier = Modifier
+          .align(Alignment.BottomEnd)
+          .padding(end = 18.dp, bottom = bottomNavClearance + 8.dp)
+          .size(54.dp)
+          .bounceClick(
+            pressedScale = 0.91f,
+            haptic = AppleHapticType.TAP,
+            onClick = {
+              editingItem = null
               showEditorDialog = true
             },
-            onToggleDone = { onToggleDone(item.id) },
-            onDelete = {
-              val deleted = item
-              onDeleteDdl(deleted.id)
-              scope.launch {
-                val res = snackbarHostState.showSnackbar(
-                  message = "已删除「${deleted.title}」",
-                  actionLabel = "撤销",
-                  duration = SnackbarDuration.Short,
-                )
-                if (res == SnackbarResult.ActionPerformed) {
-                  onSaveDdl(deleted)
-                }
-              }
-            },
+          ),
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .fillMaxSize()
+            .padding(5.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary),
+        ) {
+          Icon(
+            Icons.Rounded.Add,
+            contentDescription = "新增 DDL",
+            tint = MaterialTheme.colorScheme.onPrimary,
+            modifier = Modifier.size(24.dp),
           )
         }
       }
@@ -259,6 +391,7 @@ fun DdlScreen(
       today = today,
       onDismiss = { showEditorDialog = false },
       onConfirm = { saved ->
+        haptics.confirm()
         onSaveDdl(saved)
         showEditorDialog = false
       },
@@ -267,32 +400,123 @@ fun DdlScreen(
 }
 
 @Composable
+private fun DdlFilterPill(
+  label: String,
+  selected: Boolean,
+  onClick: () -> Unit,
+) {
+  val isDark = LocalIsDarkTheme.current
+  val bg by animateColorAsState(
+    targetValue = if (selected) {
+      MaterialTheme.colorScheme.primary
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLow
+    },
+    animationSpec = tween(170),
+    label = "ddlPillBg",
+  )
+  val fg by animateColorAsState(
+    targetValue = if (selected) {
+      MaterialTheme.colorScheme.onPrimary
+    } else {
+      MaterialTheme.colorScheme.onSurfaceVariant
+    },
+    animationSpec = tween(170),
+    label = "ddlPillFg",
+  )
+
+  Box(
+    contentAlignment = Alignment.Center,
+    modifier = Modifier
+      .clip(CircleShape)
+      .background(bg)
+      .then(
+        if (!selected) {
+          Modifier.border(
+            width = 0.5.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.40f else 0.55f),
+            shape = CircleShape,
+          )
+        } else {
+          Modifier
+        },
+      )
+      .semantics { this.selected = selected }
+      .bounceClick(
+        pressedScale = 0.94f,
+        haptic = AppleHapticType.TICK,
+        role = Role.RadioButton,
+        onClick = onClick,
+      )
+      .padding(horizontal = 13.dp, vertical = 7.dp),
+  ) {
+    Text(
+      text = label,
+      style = MaterialTheme.typography.labelMedium,
+      fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+      color = fg,
+    )
+  }
+}
+
+@Composable
 private fun StatTile(
   label: String,
   value: String,
-  containerColor: Color,
-  contentColor: Color,
+  accentColor: Color,
+  highlighted: Boolean,
   modifier: Modifier = Modifier,
 ) {
+  val isDark = LocalIsDarkTheme.current
+  val shape = RoundedCornerShape(18.dp)
+  val surfaceColor = if (highlighted) {
+    MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.20f else 0.10f)
+  } else {
+    MaterialTheme.colorScheme.surfaceContainerLow
+  }
+
   Surface(
-    modifier = modifier,
-    shape = RoundedCornerShape(16.dp),
-    color = containerColor,
+    modifier = modifier
+      .shadow(
+        elevation = if (isDark || highlighted) 0.dp else 4.dp,
+        shape = shape,
+        ambientColor = Color.Black.copy(alpha = 0.06f),
+        spotColor = Color.Black.copy(alpha = 0.06f),
+      )
+      .then(
+        if (isDark || highlighted) {
+          Modifier.border(
+            width = 0.5.dp,
+            color = if (highlighted) {
+              MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            } else {
+              MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+            },
+            shape = shape,
+          )
+        } else {
+          Modifier
+        },
+      ),
+    shape = shape,
+    color = surfaceColor,
+    tonalElevation = 0.dp,
   ) {
     Column(
-      modifier = Modifier.padding(vertical = 12.dp, horizontal = 10.dp),
+      modifier = Modifier.padding(vertical = 13.dp, horizontal = 10.dp),
       horizontalAlignment = Alignment.CenterHorizontally,
     ) {
       Text(
         text = value,
-        style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
+        style = MaterialTheme.typography.headlineSmall.tabularNumbers(),
         fontWeight = FontWeight.Bold,
-        color = contentColor,
+        color = accentColor,
       )
+      Spacer(Modifier.height(2.dp))
       Text(
         text = label,
         style = MaterialTheme.typography.labelSmall,
-        color = contentColor.copy(alpha = 0.85f),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
       )
     }
   }
@@ -306,6 +530,7 @@ private fun DdlCard(
   onToggleDone: () -> Unit,
   onDelete: () -> Unit,
 ) {
+  val isDark = LocalIsDarkTheme.current
   val isOverdue = !item.isDone && daysRemaining < 0
   val (badgeBg, badgeFg, badgeText) = when {
     item.isDone -> Triple(
@@ -340,116 +565,173 @@ private fun DdlCard(
     )
   }
 
-  Card(
+  val cardShape = RoundedCornerShape(20.dp)
+  val cardBg = if (item.isDone) {
+    MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.58f else 0.72f)
+  } else {
+    MaterialTheme.colorScheme.surfaceContainerLow
+  }
+
+  Surface(
     modifier = Modifier
       .fillMaxWidth()
-      .clickable { onEdit() },
-    shape = RoundedCornerShape(18.dp),
-    colors = CardDefaults.cardColors(
-      containerColor = if (item.isDone) {
-        MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f)
-      } else {
-        MaterialTheme.colorScheme.surfaceContainerLow
-      },
-    ),
-    elevation = CardDefaults.cardElevation(defaultElevation = if (item.isDone) 0.dp else 1.dp),
+      .shadow(
+        elevation = if (isDark || item.isDone) 0.dp else 4.dp,
+        shape = cardShape,
+        ambientColor = Color.Black.copy(alpha = 0.06f),
+        spotColor = Color.Black.copy(alpha = 0.06f),
+      )
+      .clip(cardShape)
+      .then(
+        if (isDark) {
+          Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), cardShape)
+        } else {
+          Modifier
+        },
+      )
+      .bounceClick(
+        pressedScale = 0.98f,
+        haptic = AppleHapticType.TAP,
+        onClick = onEdit,
+      ),
+    shape = cardShape,
+    color = cardBg,
+    tonalElevation = 0.dp,
   ) {
-    Row(
-      modifier = Modifier
-        .fillMaxWidth()
-        .padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-      verticalAlignment = Alignment.Top,
-    ) {
-      IconButton(onClick = onToggleDone) {
-        Icon(
-          imageVector = if (item.isDone) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-          contentDescription = if (item.isDone) "标为未完成" else "标为已完成",
-          tint = if (item.isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
-        )
-      }
-      Column(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween,
+    Column(modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 10.dp, end = 14.dp, top = 12.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.Top,
+      ) {
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .size(38.dp)
+            .clip(CircleShape)
+            .bounceClick(
+              pressedScale = 0.88f,
+              haptic = AppleHapticType.NONE,
+              onClick = onToggleDone,
+            ),
         ) {
-          Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ) {
-              Text(
-                text = item.category.label,
-                style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-              )
-            }
-            if (item.courseName.isNotBlank()) {
-              Text(
-                text = item.courseName,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-          }
-          Surface(shape = RoundedCornerShape(10.dp), color = badgeBg) {
+          Icon(
+            imageVector = if (item.isDone) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = if (item.isDone) "标为未完成" else "标为已完成",
+            tint = if (item.isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(23.dp),
+          )
+        }
+        Spacer(Modifier.width(4.dp))
+        Column(modifier = Modifier.weight(1f).padding(top = 2.dp)) {
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
             Row(
-              modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+              modifier = Modifier.weight(1f),
+              horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalAlignment = Alignment.CenterVertically,
-              horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-              if (isOverdue) {
-                Icon(
-                  Icons.Rounded.WarningAmber,
-                  contentDescription = null,
-                  tint = badgeFg,
-                  modifier = Modifier.size(14.dp),
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+              ) {
+                Text(
+                  text = item.category.label,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  softWrap = false,
+                  modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )
               }
-              Text(
-                text = badgeText,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Bold,
-                color = badgeFg,
-              )
+              if (item.courseName.isNotBlank()) {
+                Text(
+                  text = item.courseName,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              }
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(shape = CircleShape, color = badgeBg) {
+              Row(
+                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+              ) {
+                if (isOverdue) {
+                  Icon(
+                    Icons.Rounded.WarningAmber,
+                    contentDescription = null,
+                    tint = badgeFg,
+                    modifier = Modifier.size(13.dp),
+                  )
+                }
+                Text(
+                  text = badgeText,
+                  style = MaterialTheme.typography.labelMedium.tabularNumbers(),
+                  fontWeight = FontWeight.Bold,
+                  color = badgeFg,
+                )
+              }
             }
           }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-          text = item.title,
-          style = MaterialTheme.typography.titleMedium,
-          fontWeight = FontWeight.SemiBold,
-          textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
-          color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-        )
-        if (item.note.isNotBlank()) {
-          Spacer(Modifier.height(3.dp))
+          Spacer(Modifier.height(6.dp))
           Text(
-            text = item.note,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = item.title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            textDecoration = if (item.isDone) TextDecoration.LineThrough else TextDecoration.None,
+            color = if (item.isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
           )
-        }
-        Spacer(Modifier.height(2.dp))
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.SpaceBetween,
-          verticalAlignment = Alignment.CenterVertically,
-        ) {
-          Text(
-            text = "截止日期：${item.dueDateIso}",
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-          IconButton(onClick = onDelete) {
-            Icon(
-              Icons.Rounded.DeleteOutline,
-              contentDescription = "删除 DDL",
-              modifier = Modifier.size(20.dp),
-              tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          if (item.note.isNotBlank()) {
+            Spacer(Modifier.height(3.dp))
+            Text(
+              text = item.note,
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
           }
+        }
+      }
+
+      AppleHairlineDivider(startIndent = 52.dp, endIndent = 14.dp, alpha = 0.40f)
+
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(start = 52.dp, end = 8.dp, top = 4.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Text(
+          text = "截止日期：${item.dueDateIso}",
+          style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Box(
+          contentAlignment = Alignment.Center,
+          modifier = Modifier
+            .size(34.dp)
+            .clip(CircleShape)
+            .bounceClick(
+              pressedScale = 0.88f,
+              haptic = AppleHapticType.NONE,
+              onClick = onDelete,
+            ),
+        ) {
+          Icon(
+            Icons.Rounded.DeleteOutline,
+            contentDescription = "删除 DDL",
+            modifier = Modifier.size(19.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
     }
