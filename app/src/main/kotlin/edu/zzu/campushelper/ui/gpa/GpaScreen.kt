@@ -24,9 +24,11 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
@@ -34,8 +36,11 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +52,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -79,6 +85,7 @@ import edu.zzu.campushelper.ui.theme.LocalBottomNavClearance
 import edu.zzu.campushelper.ui.theme.LocalIsDarkTheme
 import edu.zzu.campushelper.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
+import java.util.UUID
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -91,7 +98,9 @@ fun GpaScreen(
   onModeChange: (GpaMode) -> Unit,
   onUpdatePrior: (Double, Double) -> Unit,
   onScoreChange: (String, Int) -> Unit,
-  onAddCourse: (String, Double, Int) -> Unit,
+  onToggleLocked: (String) -> Unit,
+  onToggleCountInGpa: (String) -> Unit,
+  onSaveCourse: (GpaCourse) -> Unit,
   onRestoreCourse: (GpaCourse) -> Unit,
   onDeleteCourse: (String) -> Unit,
   onImportFromSchedule: () -> Unit,
@@ -99,7 +108,8 @@ fun GpaScreen(
   onOpenThemePicker: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var showAddDialog by remember { mutableStateOf(false) }
+  var showEditorDialog by remember { mutableStateOf(false) }
+  var editingCourse by remember { mutableStateOf<GpaCourse?>(null) }
   var showPriorDialog by remember { mutableStateOf(false) }
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
@@ -154,7 +164,7 @@ fun GpaScreen(
               )
               Spacer(Modifier.height(2.dp))
               Text(
-                text = "拖动下方成绩滑块，实时测算本学期与累计总绩点",
+                text = "导入成绩自动固定防误滑，模拟课程可滑动测算",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
@@ -364,10 +374,8 @@ fun GpaScreen(
                   )
                   Spacer(Modifier.height(2.dp))
                   Text(
-                    text = "已修 %.1f 学分 · 已有 GPA %.2f · 总计 %.1f 学分".format(
-                      priorCredits,
+                    text = "已修 ${GpaCalculator.formatCredit(priorCredits)} 学分 · 已有 GPA %.2f · 总计 ${GpaCalculator.formatCredit(summary.totalCredits)} 学分".format(
                       priorGpa,
-                      summary.totalCredits,
                     ),
                     style = MaterialTheme.typography.bodySmall.tabularNumbers(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -397,7 +405,11 @@ fun GpaScreen(
         item {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-              text = "本学期课程模拟 (${courses.size}门 · %.1f学分)".format(summary.semesterCredits),
+              text = if (summary.excludedCourseCount > 0) {
+                "本学期课程 (${courses.size}门 · 计绩点${GpaCalculator.formatCredit(summary.gpaCredits)}学分 · ${summary.excludedCourseCount}门不计绩点)"
+              } else {
+                "本学期课程 (${courses.size}门 · ${GpaCalculator.formatCredit(summary.semesterCredits)}学分)"
+              },
               style = MaterialTheme.typography.titleMedium.tabularNumbers(),
               color = MaterialTheme.colorScheme.onBackground,
             )
@@ -487,8 +499,34 @@ fun GpaScreen(
           GpaCourseSliderCard(
             course = course,
             mode = mode,
+            onEdit = {
+              editingCourse = course
+              showEditorDialog = true
+            },
+            onToggleLocked = {
+              haptics.confirm()
+              val willUnlock = course.isLocked
+              onToggleLocked(course.id)
+              scope.launch {
+                snackbarHostState.showSnackbar(
+                  message = if (willUnlock) "已解锁「${course.name}」，可拖动模拟分数" else "已固定「${course.name}」成绩，防止误滑",
+                  duration = SnackbarDuration.Short,
+                )
+              }
+            },
+            onToggleCountInGpa = {
+              haptics.tick()
+              val willExclude = course.countInGpa
+              onToggleCountInGpa(course.id)
+              scope.launch {
+                snackbarHostState.showSnackbar(
+                  message = if (willExclude) "已将「${course.name}」设为不计绩点（如公选课）" else "已恢复「${course.name}」计入绩点",
+                  duration = SnackbarDuration.Short,
+                )
+              }
+            },
             onScoreChange = { newScore ->
-              if (newScore != course.score) {
+              if (!course.isLocked && newScore != course.score) {
                 haptics.tick()
                 onScoreChange(course.id, newScore)
               }
@@ -543,7 +581,10 @@ fun GpaScreen(
           .bounceClick(
             pressedScale = 0.91f,
             haptic = AppleHapticType.TAP,
-            onClick = { showAddDialog = true },
+            onClick = {
+              editingCourse = null
+              showEditorDialog = true
+            },
           ),
       ) {
         Box(
@@ -579,13 +620,14 @@ fun GpaScreen(
     )
   }
 
-  if (showAddDialog) {
-    AddGpaCourseDialog(
-      onDismiss = { showAddDialog = false },
-      onConfirm = { name, credit, score ->
+  if (showEditorDialog) {
+    GpaCourseEditorDialog(
+      initial = editingCourse,
+      onDismiss = { showEditorDialog = false },
+      onConfirm = { saved ->
         haptics.confirm()
-        onAddCourse(name, credit, score)
-        showAddDialog = false
+        onSaveCourse(saved)
+        showEditorDialog = false
       },
     )
   }
@@ -647,32 +689,32 @@ private fun GpaModePill(
   }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GpaCourseSliderCard(
   course: GpaCourse,
   mode: GpaMode,
+  onEdit: () -> Unit,
+  onToggleLocked: () -> Unit,
+  onToggleCountInGpa: () -> Unit,
   onScoreChange: (Int) -> Unit,
   onDelete: () -> Unit,
 ) {
   val isDark = LocalIsDarkTheme.current
-  val point = GpaCalculator.scoreToPoint(course.score, mode)
-  val nextBracketTip = remember(course.score, mode) {
-    if (mode != GpaMode.ZZU_4_STEP) {
-      null
-    } else {
-      val thresholds = listOf(60 to 1.0, 64 to 1.5, 68 to 2.0, 72 to 2.3, 75 to 2.7, 78 to 3.0, 82 to 3.3, 85 to 3.7, 90 to 4.0)
-      val next = thresholds.firstOrNull { (threshold, _) -> course.score < threshold && threshold - course.score <= 3 }
-      next?.let { (threshold, targetGp) -> "再提 ${threshold - course.score} 分冲到 $targetGp 档！" }
-    }
+  val point = GpaCalculator.coursePoint(course, mode)
+  val nextBracketTip = remember(course.score, course.isLocked, course.countInGpa, mode) {
+    if (course.isLocked || !course.countInGpa) null else GpaCalculator.nextZzuBracketHint(course.score, mode)
   }
 
   val cardShape = RoundedCornerShape(20.dp)
   val scoreBg = when {
+    !course.countInGpa -> MaterialTheme.colorScheme.surfaceContainerHigh
     course.score >= 85 -> MaterialTheme.colorScheme.secondaryContainer
     course.score < 60 -> MaterialTheme.colorScheme.errorContainer
     else -> MaterialTheme.colorScheme.surfaceContainerHigh
   }
   val scoreFg = when {
+    !course.countInGpa -> MaterialTheme.colorScheme.onSurfaceVariant
     course.score >= 85 -> MaterialTheme.colorScheme.onSecondaryContainer
     course.score < 60 -> MaterialTheme.colorScheme.onErrorContainer
     else -> MaterialTheme.colorScheme.onSurface
@@ -695,7 +737,11 @@ private fun GpaCourseSliderCard(
         },
       ),
     shape = cardShape,
-    color = MaterialTheme.colorScheme.surfaceContainerLow,
+    color = if (course.countInGpa) {
+      MaterialTheme.colorScheme.surfaceContainerLow
+    } else {
+      MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = if (isDark) 0.72f else 0.84f)
+    },
     tonalElevation = 0.dp,
   ) {
     Column(modifier = Modifier.padding(start = 16.dp, end = 10.dp, top = 14.dp, bottom = 12.dp)) {
@@ -704,15 +750,29 @@ private fun GpaCourseSliderCard(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Column(modifier = Modifier.weight(1f)) {
+        Column(
+          modifier = Modifier
+            .weight(1f)
+            .clip(RoundedCornerShape(10.dp))
+            .bounceClick(
+              pressedScale = 0.98f,
+              haptic = AppleHapticType.TAP,
+              onClick = onEdit,
+            )
+            .padding(vertical = 2.dp),
+        ) {
           Text(
             text = course.name,
             style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
+            color = if (course.countInGpa) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Spacer(Modifier.height(2.dp))
           Text(
-            text = "${course.credit} 学分 · 单科绩点 %.2f".format(point),
+            text = if (point != null) {
+              "${GpaCalculator.formatCredit(course.credit)} 学分 · 单科绩点 %.2f".format(point)
+            } else {
+              "${GpaCalculator.formatCredit(course.credit)} 学分 · 不计入绩点"
+            },
             style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -721,6 +781,13 @@ private fun GpaCourseSliderCard(
           Surface(
             shape = RoundedCornerShape(10.dp),
             color = scoreBg,
+            modifier = Modifier
+              .clip(RoundedCornerShape(10.dp))
+              .bounceClick(
+                pressedScale = 0.94f,
+                haptic = AppleHapticType.TAP,
+                onClick = onEdit,
+              ),
           ) {
             Text(
               text = "${course.score} 分",
@@ -751,21 +818,103 @@ private fun GpaCourseSliderCard(
         }
       }
 
-      Spacer(Modifier.height(4.dp))
-      Slider(
-        value = course.score.toFloat().coerceIn(0f, 100f),
-        onValueChange = { onScoreChange(it.roundToInt()) },
-        valueRange = 0f..100f,
-        modifier = Modifier.padding(end = 6.dp),
-      )
+      Spacer(Modifier.height(8.dp))
 
-      if (nextBracketTip != null) {
-        Text(
-          text = "提分提示：$nextBracketTip",
-          style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-          color = MaterialTheme.colorScheme.primary,
-          fontWeight = FontWeight.SemiBold,
+      // Status & quick toggles: Lock (fixed imported grade) + Count in GPA (elective toggle)
+      FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+      ) {
+        Surface(
+          shape = CircleShape,
+          color = if (course.isLocked) {
+            MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.22f else 0.11f)
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+          modifier = Modifier
+            .clip(CircleShape)
+            .bounceClick(
+              pressedScale = 0.94f,
+              haptic = AppleHapticType.NONE,
+              onClick = onToggleLocked,
+            ),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+          ) {
+            Icon(
+              imageVector = if (course.isLocked) Icons.Rounded.Lock else Icons.Rounded.LockOpen,
+              contentDescription = if (course.isLocked) "成绩已固定，点击解锁" else "可滑动模拟，点击固定",
+              tint = if (course.isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.size(13.dp),
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+              text = if (course.isLocked) "已固定 · 防误滑" else "模拟中 · 可固定",
+              style = MaterialTheme.typography.labelSmall,
+              fontWeight = if (course.isLocked) FontWeight.SemiBold else FontWeight.Medium,
+              color = if (course.isLocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+        }
+
+        Surface(
+          shape = CircleShape,
+          color = if (course.countInGpa) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = if (isDark) 0.65f else 0.78f)
+          } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+          },
+          modifier = Modifier
+            .clip(CircleShape)
+            .border(
+              width = 0.5.dp,
+              color = if (course.countInGpa) {
+                Color.Transparent
+              } else {
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+              },
+              shape = CircleShape,
+            )
+            .bounceClick(
+              pressedScale = 0.94f,
+              haptic = AppleHapticType.NONE,
+              onClick = onToggleCountInGpa,
+            ),
+        ) {
+          Text(
+            text = if (course.countInGpa) "计入绩点" else "不计绩点 · 选修",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Medium,
+            color = if (course.countInGpa) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+          )
+        }
+      }
+
+      if (!course.isLocked) {
+        Spacer(Modifier.height(4.dp))
+        Slider(
+          value = course.score.toFloat().coerceIn(0f, 100f),
+          onValueChange = { onScoreChange(it.roundToInt()) },
+          valueRange = 0f..100f,
+          modifier = Modifier.padding(end = 6.dp),
         )
+
+        if (nextBracketTip != null) {
+          Text(
+            text = "提分提示：$nextBracketTip",
+            style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+            color = MaterialTheme.colorScheme.primary,
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
       }
     }
   }
@@ -827,20 +976,36 @@ private fun PriorBaselineDialog(
   )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddGpaCourseDialog(
+private fun GpaCourseEditorDialog(
+  initial: GpaCourse?,
   onDismiss: () -> Unit,
-  onConfirm: (String, Double, Int) -> Unit,
+  onConfirm: (GpaCourse) -> Unit,
 ) {
-  var name by remember { mutableStateOf("") }
-  var creditText by remember { mutableStateOf("3.0") }
-  var scoreText by remember { mutableStateOf("85") }
+  var name by remember { mutableStateOf(initial?.name ?: "") }
+  var creditText by remember { mutableStateOf(GpaCalculator.formatCredit(initial?.credit ?: 3.0)) }
+  var scoreText by remember { mutableStateOf((initial?.score ?: 85).toString()) }
+  var countInGpa by remember { mutableStateOf(initial?.countInGpa ?: true) }
+  var isLocked by remember { mutableStateOf(initial?.isLocked ?: false) }
+
+  val quickLevels = listOf(
+    "优/A (95)" to 95,
+    "良/B (85)" to 85,
+    "通过 (80)" to 80,
+    "中/C (75)" to 75,
+    "及格/D (65)" to 65,
+    "不及格 (0)" to 0,
+  )
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("添加模拟课程", fontWeight = FontWeight.Bold) },
+    title = { Text(if (initial == null) "添加课程" else "编辑课程", fontWeight = FontWeight.Bold) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
         OutlinedTextField(
           value = name,
           onValueChange = { name = it },
@@ -861,11 +1026,57 @@ private fun AddGpaCourseDialog(
           OutlinedTextField(
             value = scoreText,
             onValueChange = { scoreText = it },
-            label = { Text("预期分数") },
+            label = { Text("分数 (0-100)") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
+        }
+        Text(
+          text = "郑大五级/三级制快速填入：",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          quickLevels.forEach { (label, valScore) ->
+            AssistChip(
+              onClick = { scoreText = valScore.toString() },
+              label = { Text(label) },
+            )
+          }
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("计入绩点 (GPA)", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+              text = "公选/无绩点选修课可关闭此项",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(checked = countInGpa, onCheckedChange = { countInGpa = it })
+        }
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          horizontalArrangement = Arrangement.SpaceBetween,
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          Column(modifier = Modifier.weight(1f)) {
+            Text("固定成绩（禁止滑动修改）", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+              text = "隐藏滑块，防止列表滚动时误改真实成绩",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Switch(checked = isLocked, onCheckedChange = { isLocked = it })
         }
       }
     },
@@ -874,13 +1085,19 @@ private fun AddGpaCourseDialog(
         enabled = name.isNotBlank(),
         onClick = {
           onConfirm(
-            name,
-            creditText.toDoubleOrNull()?.coerceIn(0.5, 12.0) ?: 3.0,
-            scoreText.toIntOrNull()?.coerceIn(0, 100) ?: 85,
+            GpaCourse(
+              id = initial?.id ?: UUID.randomUUID().toString(),
+              name = name.trim(),
+              credit = creditText.toDoubleOrNull()?.coerceIn(0.25, 20.0) ?: (initial?.credit ?: 3.0),
+              score = scoreText.toIntOrNull()?.coerceIn(0, 100) ?: (initial?.score ?: 85),
+              isLocked = isLocked,
+              countInGpa = countInGpa,
+              officialGradePoint = initial?.officialGradePoint,
+            ),
           )
         },
       ) {
-        Text("添加")
+        Text(if (initial == null) "添加" else "保存")
       }
     },
     dismissButton = {

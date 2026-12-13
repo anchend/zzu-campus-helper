@@ -54,6 +54,8 @@ private data class RawExtractedGrade(
   val name: String = "",
   val credit: Double = 2.0,
   val score: Int = 85,
+  val countInGpa: Boolean = true,
+  val officialGradePoint: Double? = null,
 )
 
 object ZzuPortalImporter {
@@ -1057,32 +1059,71 @@ object ZzuPortalImporter {
         } catch (e) {}
       }
 
-      function toNumericScore(raw) {
-        var s = (raw || '').trim();
+      function toNumericScore(raw, isFallbackScan) {
+        var s = (raw || '').replace(/\s+/g, '').trim();
         if (!s) return null;
-        var num = parseFloat(s);
-        if (!isNaN(num) && num >= 0 && num <= 100) return Math.round(num);
-        if (s.indexOf('优') !== -1 || s === 'A' || s === 'A+') return 95;
-        if (s.indexOf('良') !== -1 || s === 'B' || s === 'B+') return 85;
-        if (s.indexOf('中') !== -1 || s === 'C') return 75;
-        if (s.indexOf('及格') !== -1 || s.indexOf('合格') !== -1 || s === 'D') return 65;
-        if (s.indexOf('不及格') !== -1 || s.indexOf('不合格') !== -1 || s === 'F') return 50;
+        var upper = s.toUpperCase();
+        // 先判负向等级，避免 "不及格"/"不合格"/"不通过" 被 "及格"/"合格"/"通过" 误命中
+        if (s.indexOf('不及格') !== -1 || s.indexOf('不合格') !== -1 || s.indexOf('不通过') !== -1 ||
+            s.indexOf('缺考') !== -1 || s.indexOf('作弊') !== -1 || upper === 'E' || upper === 'F') {
+          return 0;
+        }
+        if (s === '优' || s.indexOf('优秀') !== -1 || upper === 'A' || upper === 'A+' || upper === 'A-') return 95;
+        if (s === '良' || s.indexOf('良好') !== -1 || upper === 'B' || upper === 'B+' || upper === 'B-') return 85;
+        if (s.indexOf('通过') !== -1 || upper === 'P' || upper === 'PASS' || upper === 'PASSED') return 80;
+        if (s === '中' || s.indexOf('中等') !== -1 || upper === 'C' || upper === 'C+' || upper === 'C-') return 75;
+        if (s.indexOf('及格') !== -1 || s.indexOf('合格') !== -1 || upper === 'D') return 65;
+        // 严格匹配纯数字成绩，避免把 "2024-2025"、"1-16周" 或兜底扫描时的绩点列(0~5.0)误识为成绩
+        if (/^\d{1,3}(?:\.\d+)?$/.test(s)) {
+          var num = parseFloat(s);
+          if (!isNaN(num) && num >= 0 && num <= 100) {
+            if (isFallbackScan && num > 0 && num <= 5.0 && s.indexOf('.') !== -1) return null;
+            return Math.round(num);
+          }
+        }
         return null;
       }
 
       var seen = {};
+      function isElectiveNoGpaText(txt) {
+        return /(公选|公共选修|任选|任意选修|通识选修|校级选修|全校选修|不计绩点|无绩点)/.test(txt || '');
+      }
+
+      function parseOfficialGpaCell(raw) {
+        var s = (raw || '').replace(/\s+/g, '').trim();
+        if (!s || s === '-' || s === '--' || s === '/' || s === '无' || s.indexOf('不计') !== -1 || s.toUpperCase() === 'N/A') {
+          return { present: false, value: null };
+        }
+        if (/^\d(?:\.\d{1,2})?$/.test(s)) {
+          var v = parseFloat(s);
+          if (!isNaN(v) && v >= 0 && v <= 5.0) return { present: true, value: v };
+        }
+        return { present: false, value: null };
+      }
+
       function extractFromHeaderAndRows(headers, dataRows) {
         var joined = headers.join('|');
         if ((joined.indexOf('课程') === -1 && joined.indexOf('科目') === -1) ||
             (joined.indexOf('学分') === -1 && joined.indexOf('成绩') === -1 && joined.indexOf('最终') === -1)) {
           return;
         }
-        var nameIdx = -1, creditIdx = -1, scoreIdx = -1;
+        var nameIdx = -1, creditIdx = -1, scoreIdx = -1, gpaIdx = -1, catIdx = -1;
+        var skipIdxMap = {};
         for (var i = 0; i < headers.length; i++) {
           var h = headers[i];
           if (nameIdx === -1 && (h.indexOf('课程名称') !== -1 || h === '课程' || h === '课程名')) nameIdx = i;
-          if (creditIdx === -1 && h.indexOf('学分') !== -1) creditIdx = i;
-          if (h.indexOf('最终') !== -1 || h === '总评成绩' || h === '成绩' || h === '总评') scoreIdx = i;
+          if (creditIdx === -1 && h.indexOf('学分') !== -1 && h.indexOf('绩点') === -1) creditIdx = i;
+          if (gpaIdx === -1 && h.indexOf('绩点') !== -1 && h.indexOf('学分绩点') === -1) gpaIdx = i;
+          if (catIdx === -1 && (h.indexOf('类别') !== -1 || h.indexOf('性质') !== -1 || h.indexOf('类型') !== -1)) catIdx = i;
+          if (h.indexOf('绩点') !== -1 || h.indexOf('序号') !== -1 || h.indexOf('代码') !== -1 ||
+              h.indexOf('编号') !== -1 || h.indexOf('学年') !== -1 || h.indexOf('学期') !== -1 || h.indexOf('学时') !== -1) {
+            skipIdxMap[i] = true;
+          }
+          if (h.indexOf('最终') !== -1) {
+            scoreIdx = i;
+          } else if (scoreIdx === -1 && (h === '总评成绩' || h === '总成绩' || h === '综合成绩' || h === '百分制成绩' || h === '课程成绩' || h === '成绩' || h === '总评')) {
+            scoreIdx = i;
+          }
         }
         if (nameIdx === -1) return;
 
@@ -1093,17 +1134,48 @@ object ZzuPortalImporter {
           if (!name || name === '总计' || name === '合计') continue;
           var credit = creditIdx >= 0 && tds[creditIdx] ? parseFloat((tds[creditIdx].innerText || '').trim()) : 2.0;
           if (isNaN(credit) || credit <= 0) credit = 2.0;
-          var score = scoreIdx >= 0 && tds[scoreIdx] ? toNumericScore(tds[scoreIdx].innerText) : null;
+          var score = scoreIdx >= 0 && tds[scoreIdx] ? toNumericScore(tds[scoreIdx].innerText, false) : null;
           if (score === null) {
             for (var k = tds.length - 1; k >= 0; k--) {
-              if (k === nameIdx || k === creditIdx) continue;
-              var tryScore = toNumericScore(tds[k].innerText);
+              if (k === nameIdx || k === creditIdx || skipIdxMap[k]) continue;
+              var tryScore = toNumericScore(tds[k].innerText, true);
               if (tryScore !== null) { score = tryScore; break; }
             }
           }
-          if (score !== null && !seen[name + '_' + credit + '_' + score]) {
+          if (score === null) continue;
+
+          var catText = (catIdx >= 0 && tds[catIdx]) ? (tds[catIdx].innerText || '').trim() : '';
+          var rowText = (dataRows[rr].innerText || '');
+          var isElectiveNoGpa = isElectiveNoGpaText(catText) || isElectiveNoGpaText(rowText);
+          var countInGpa = true;
+          var officialGp = null;
+
+          if (gpaIdx >= 0 && tds[gpaIdx]) {
+            var gpInfo = parseOfficialGpaCell(tds[gpaIdx].innerText);
+            if (!gpInfo.present) {
+              // 绩点列为空 / "-" / "无" => 该课程不计绩点（常见于公选/通识选修）
+              countInGpa = false;
+            } else if (gpInfo.value > 0) {
+              countInGpa = true;
+              officialGp = gpInfo.value;
+            } else {
+              // 绩点列为 0：及格课却为 0 绩点说明不计入 GPA；不及格的公选也不计入 GPA
+              countInGpa = (score < 60 && !isElectiveNoGpa);
+              if (countInGpa) officialGp = 0;
+            }
+          } else if (isElectiveNoGpa) {
+            countInGpa = false;
+          }
+
+          if (!seen[name + '_' + credit + '_' + score]) {
             seen[name + '_' + credit + '_' + score] = true;
-            results.push({ name: name, credit: credit, score: score });
+            results.push({
+              name: name,
+              credit: credit,
+              score: score,
+              countInGpa: countInGpa,
+              officialGradePoint: officialGp
+            });
           }
         }
       }
@@ -1192,7 +1264,7 @@ object ZzuPortalImporter {
           weekParity = parity,
           weeksLabel = cleanLabel,
           activeWeeks = exactWeeks,
-          credit = item.credit.coerceIn(0.5, 12.0),
+          credit = item.credit.coerceIn(0.25, 20.0),
           colorIndex = colorIdx,
         )
       }
@@ -1221,8 +1293,11 @@ object ZzuPortalImporter {
         GpaCourse(
           id = UUID.randomUUID().toString(),
           name = item.name.trim(),
-          credit = item.credit.coerceIn(0.5, 12.0),
+          credit = item.credit.coerceIn(0.25, 20.0),
           score = item.score.coerceIn(0, 100),
+          isLocked = true,
+          countInGpa = item.countInGpa,
+          officialGradePoint = item.officialGradePoint?.takeIf { it in 0.0..5.0 },
         )
       }
   }
@@ -1288,7 +1363,7 @@ object ZzuPortalImporter {
           )
       } ?: tokens.getOrNull(3) ?: "主校区教学楼"
 
-      val credit = tokens.lastOrNull()?.toDoubleOrNull()?.takeIf { it in 0.5..12.0 } ?: 3.0
+      val credit = tokens.lastOrNull()?.toDoubleOrNull()?.takeIf { it in 0.25..20.0 } ?: 3.0
       val teacher = tokens.firstOrNull { token ->
         token != name && token != location && !dayRegex.containsMatchIn(token) &&
           !periodRegex.containsMatchIn(token) && !weekRegex.containsMatchIn(token) &&
@@ -1555,7 +1630,7 @@ object ZzuPortalImporter {
         weekParity = parity,
         weeksLabel = weeksLabel,
         activeWeeks = exactWeeks,
-        credit = credit.coerceIn(0.5, 12.0),
+        credit = credit.coerceIn(0.25, 20.0),
         colorIndex = colorIdx,
       )
     }.distinctBy { "${it.name}|${it.dayOfWeek}|${it.startPeriod}-${it.endPeriod}|${it.weekSignature()}|${it.location}" }
@@ -1628,7 +1703,7 @@ object ZzuPortalImporter {
         endP = endP.coerceIn(startP.coerceIn(1, 10), 10),
         room = room,
         teacher = teacher,
-        credit = credit.coerceIn(0.5, 12.0),
+        credit = credit.coerceIn(0.25, 20.0),
       )
       grouped.getOrPut(key) { linkedSetOf() }.addAll(weeks)
     }
@@ -1730,38 +1805,72 @@ object ZzuPortalImporter {
         .ifEmpty { line.split(Regex("\\s+")).filter { it.isNotBlank() } }
       if (tokens.size < 2) continue
 
+      val excludedNameTokens = setOf(
+        "必修", "选修", "公选", "公共选修", "任选", "任意选修", "通识选修", "校级选修", "限选",
+        "考查", "考试", "正常", "初修", "重修",
+        "优", "优秀", "良", "良好", "中", "中等", "及格", "不及格", "合格", "不合格",
+        "通过", "不通过", "缺考", "缓考", "总计", "合计", "无", "不计绩点", "无绩点",
+      )
       val name = tokens.firstOrNull { token ->
         token.any { it in '\u4e00'..'\u9fff' } &&
-          !listOf("必修", "选修", "公选", "任选", "限选", "考查", "考试", "正常", "初修", "重修", "优秀", "良好", "中等", "及格", "不及格").contains(token) &&
+          token !in excludedNameTokens &&
           !token.endsWith("学期")
       } ?: tokens.firstOrNull { it.any(Char::isLetter) && it.length >= 2 } ?: continue
 
       val afterName = tokens.dropWhile { it != name }.drop(1)
       val searchPool = if (afterName.isNotEmpty()) afterName else tokens.filterNot { it == name }
 
+      val electiveNoGpaRegex = Regex("""(公选|公共选修|任选|任意选修|通识选修|校级选修|全校选修|不计绩点|无绩点)""")
+      val hasElectiveNoGpaTag = electiveNoGpaRegex.containsMatchIn(line)
+      var hasExplicitNoGpaMarker = false
+      var trailingZeroGpa = false
+      var trailingPositiveGpa: Double? = null
+
       var credit: Double? = null
       var score: Int? = null
+      var sawExplicitZero = false
 
       for (tok in searchPool) {
+        if (tok == "-" || tok == "--" || tok == "/" || tok == "无" || tok.contains("不计绩点") || tok.contains("无绩点")) {
+          hasExplicitNoGpaMarker = true
+          continue
+        }
         val gradeWordScore = textGradeToScore(tok)
         if (gradeWordScore != null && score == null) {
           score = gradeWordScore
           continue
         }
         val num = tok.toDoubleOrNull() ?: continue
-        if (credit == null && num in 0.5..12.0) {
+        if (credit == null && num in 0.25..20.0) {
           credit = num
-        } else if (score == null && num in 30.0..100.0) {
+        } else if (score == null && num in 10.0..100.0) {
           score = num.toInt()
+        } else if (score != null && num in 0.0..5.0) {
+          if (num == 0.0) trailingZeroGpa = true else if (trailingPositiveGpa == null) trailingPositiveGpa = num
+        } else if (num == 0.0) {
+          sawExplicitZero = true
         }
+      }
+      if (score == null && sawExplicitZero) {
+        score = 0
       }
 
       if (score != null) {
+        val countInGpa = when {
+          trailingPositiveGpa != null -> true
+          hasExplicitNoGpaMarker -> false
+          trailingZeroGpa && score >= 60 -> false
+          hasElectiveNoGpaTag -> false
+          else -> true
+        }
         out += GpaCourse(
           id = UUID.randomUUID().toString(),
           name = name,
-          credit = (credit ?: 2.0).coerceIn(0.5, 12.0),
+          credit = (credit ?: 2.0).coerceIn(0.25, 20.0),
           score = score.coerceIn(0, 100),
+          isLocked = true,
+          countInGpa = countInGpa,
+          officialGradePoint = if (countInGpa) trailingPositiveGpa else null,
         )
       }
     }
@@ -1850,13 +1959,21 @@ object ZzuPortalImporter {
       .replace("&nbsp;", " ")
   }
 
-  private fun textGradeToScore(text: String): Int? = when {
-    text.contains("优秀") || text.equals("A", true) || text.equals("A+", true) -> 95
-    text.contains("良好") || text.equals("B", true) || text.equals("B+", true) -> 85
-    text.contains("中等") || text.equals("C", true) -> 75
-    text.contains("不及格") || text.equals("不合格") || text.equals("F", true) -> 50
-    text.contains("及格") || text.contains("合格") || text.equals("D", true) -> 65
-    else -> null
+  private fun textGradeToScore(text: String): Int? {
+    val t = text.trim()
+    if (t.isEmpty()) return null
+    return when {
+      // 先判负向等级，防止 "不及格"/"不合格"/"不通过" 被正向分支误匹配
+      t.contains("不及格") || t.contains("不合格") || t.contains("不通过") ||
+        t.contains("缺考") || t.contains("作弊") ||
+        t.equals("E", true) || t.equals("F", true) -> 0
+      t == "优" || t.contains("优秀") || t.equals("A", true) || t.equals("A+", true) || t.equals("A-", true) -> 95
+      t == "良" || t.contains("良好") || t.equals("B", true) || t.equals("B+", true) || t.equals("B-", true) -> 85
+      t.contains("通过") || t.equals("P", true) || t.equals("Pass", true) || t.equals("Passed", true) -> 80
+      t == "中" || t.contains("中等") || t.equals("C", true) || t.equals("C+", true) || t.equals("C-", true) -> 75
+      t.contains("及格") || t.contains("合格") || t.equals("D", true) -> 65
+      else -> null
+    }
   }
 
   private fun chineseDayToInt(c: Char): Int? = when (c) {

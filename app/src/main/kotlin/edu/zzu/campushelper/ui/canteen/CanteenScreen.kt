@@ -1046,7 +1046,11 @@ private fun CanteenSpinningWheel(
       val topLeft = Offset(center.x - radius, center.y - radius)
       val arcSize = Size(radius * 2f, radius * 2f)
       val sliceAngle = 360f / spots.size
-      val labelSizePx = if (spots.size > 10) 9.5.dp.toPx() else 11.dp.toPx()
+      val labelSizePx = when {
+        spots.size > 18 -> 7.5.dp.toPx()
+        spots.size > 12 -> 9.dp.toPx()
+        else -> 11.dp.toPx()
+      }
 
       rotate(degrees = rotationDegrees, pivot = center) {
         spots.forEachIndexed { index, spot ->

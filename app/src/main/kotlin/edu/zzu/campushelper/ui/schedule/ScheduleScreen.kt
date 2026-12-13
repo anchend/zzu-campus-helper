@@ -96,6 +96,7 @@ import edu.zzu.campushelper.ui.theme.LocalBottomNavClearance
 import edu.zzu.campushelper.ui.theme.LocalIsDarkTheme
 import edu.zzu.campushelper.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.util.UUID
@@ -537,6 +538,7 @@ fun ScheduleScreen(
   if (showSemesterDateDialog) {
     SemesterStartDateDialog(
       currentIso = semesterStartDateIso,
+      currentWeek = currentWeek,
       onDismiss = { showSemesterDateDialog = false },
       onConfirm = { iso ->
         haptics.confirm()
@@ -1298,7 +1300,7 @@ private fun CourseEditorDialog(
               weekParity = parity,
               weeksLabel = if (parsedWeeks.isNotEmpty()) ZzuScheduleMeta.formatActiveWeeksLabel(parsedWeeks) else "",
               activeWeeks = parsedWeeks,
-              credit = creditText.toDoubleOrNull()?.coerceIn(0.5, 12.0) ?: 3.0,
+              credit = creditText.toDoubleOrNull()?.coerceIn(0.25, 20.0) ?: 3.0,
               colorIndex = colorIndex,
             ),
           )
@@ -1318,10 +1320,14 @@ private fun CourseEditorDialog(
 @Composable
 private fun SemesterStartDateDialog(
   currentIso: String,
+  currentWeek: Int,
   onDismiss: () -> Unit,
   onConfirm: (String) -> Unit,
 ) {
-  var dateText by remember { mutableStateOf(currentIso.ifBlank { LocalDate.now().minusWeeks(14).toString() }) }
+  val defaultMonday = remember(currentWeek) {
+    LocalDate.now().with(DayOfWeek.MONDAY).minusWeeks((currentWeek - 1).coerceAtLeast(0).toLong()).toString()
+  }
+  var dateText by remember { mutableStateOf(currentIso.ifBlank { defaultMonday }) }
   val isValid = remember(dateText) { runCatching { LocalDate.parse(dateText.trim()) }.isSuccess }
 
   AlertDialog(

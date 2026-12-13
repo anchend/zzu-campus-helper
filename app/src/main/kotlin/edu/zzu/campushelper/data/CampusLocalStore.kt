@@ -5,6 +5,7 @@ import edu.zzu.campushelper.model.CampusDataState
 import edu.zzu.campushelper.model.ZzuCampus
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -61,13 +62,17 @@ class CampusLocalStore(context: Context) {
         canteenSpots = next.canteenSpots + additions,
       )
     }
-    // Auto-calculate current week when semester start date is configured
+    // Auto-calculate current week when semester start date is configured (aligned to Monday)
     if (next.semesterStartDateIso.isNotBlank()) {
       val start = runCatching { LocalDate.parse(next.semesterStartDateIso) }.getOrNull()
       if (start != null) {
-        val days = ChronoUnit.DAYS.between(start, LocalDate.now())
+        val mondayStart = start.with(DayOfWeek.MONDAY)
+        val days = ChronoUnit.DAYS.between(mondayStart, LocalDate.now())
         val computedWeek = ((days / 7L) + 1L).toInt().coerceIn(1, 25)
-        next = next.copy(currentWeek = computedWeek)
+        next = next.copy(
+          semesterStartDateIso = mondayStart.toString(),
+          currentWeek = computedWeek,
+        )
       }
     }
     return next
@@ -76,7 +81,12 @@ class CampusLocalStore(context: Context) {
   fun save(state: CampusDataState) {
     runCatching {
       val encoded = json.encodeToString(CampusDataState.serializer(), state)
-      dataFile.writeText(encoded, Charsets.UTF_8)
+      val tmpFile = File(dataFile.parentFile, "${dataFile.name}.tmp")
+      tmpFile.writeText(encoded, Charsets.UTF_8)
+      if (!tmpFile.renameTo(dataFile)) {
+        dataFile.writeText(encoded, Charsets.UTF_8)
+        tmpFile.delete()
+      }
     }
   }
 }

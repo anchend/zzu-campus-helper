@@ -5,13 +5,18 @@ import edu.zzu.campushelper.data.MapShopImporter
 import edu.zzu.campushelper.data.ZzuPortalImporter
 import edu.zzu.campushelper.model.CampusArea
 import edu.zzu.campushelper.model.CourseItem
+import edu.zzu.campushelper.model.GpaCalculator
+import edu.zzu.campushelper.model.GpaCourse
+import edu.zzu.campushelper.model.GpaMode
 import edu.zzu.campushelper.model.ZzuCampus
 import edu.zzu.campushelper.model.ZzuScheduleMeta
 import edu.zzu.campushelper.ui.CampusViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.DayOfWeek
 
 class ImporterParserTest {
   @Test
@@ -463,5 +468,136 @@ class ImporterParserTest {
     assertEquals(1, eastShops.size)
     assertEquals(ZzuCampus.EAST, eastShops[0].resolvedCampus())
     assertEquals(CampusArea.EAST_OFF_CAMPUS, eastShops[0].area)
+  }
+
+  @Test
+  fun computesZzu2024OfficialGpaTableAndSummariesAccurately() {
+    val expected = listOf(
+      100 to 4.0,
+      95 to 4.0,
+      90 to 4.0,
+      89 to 3.7,
+      85 to 3.7,
+      84 to 3.2,
+      80 to 3.2,
+      79 to 2.7,
+      75 to 2.7,
+      74 to 2.2,
+      70 to 2.2,
+      69 to 1.7,
+      65 to 1.7,
+      64 to 1.2,
+      60 to 1.2,
+      59 to 0.0,
+      0 to 0.0,
+    )
+    for ((score, gp) in expected) {
+      assertEquals("Score $score should map to $gp", gp, GpaCalculator.scoreToPoint(score, GpaMode.ZZU_4_STEP), 0.0001)
+    }
+
+    // Next bracket hints must follow 2024 official thresholds (60/65/70/75/80/85/90)
+    assertEquals("再提 1 分冲到 3.2 档！", GpaCalculator.nextZzuBracketHint(79, GpaMode.ZZU_4_STEP))
+    assertEquals("再提 2 分冲到 2.2 档！", GpaCalculator.nextZzuBracketHint(68, GpaMode.ZZU_4_STEP))
+    assertEquals("再提 3 分冲到 1.2 档！", GpaCalculator.nextZzuBracketHint(57, GpaMode.ZZU_4_STEP))
+    assertNull(GpaCalculator.nextZzuBracketHint(80, GpaMode.ZZU_4_STEP))
+    assertNull(GpaCalculator.nextZzuBracketHint(90, GpaMode.ZZU_4_STEP))
+
+    // Weighted GPA summary including 0.25 credit & high-credit course
+    val courses = listOf(
+      GpaCourse("1", "高等数学", 4.0, 84), // 3.2 * 4 = 12.8
+      GpaCourse("2", "大学英语", 2.0, 74), // 2.2 * 2 = 4.4
+      GpaCourse("3", "形势与政策", 0.25, 95), // 4.0 * 0.25 = 1.0
+      GpaCourse("4", "概率论", 2.0, 62), // 1.2 * 2 = 2.4
+    )
+    val summary = GpaCalculator.summarize(courses, GpaMode.ZZU_4_STEP, priorCredits = 0.0, priorGpa = 0.0)
+    // Total points = 20.6, total credits = 8.25 -> 2.4969... -> 2.50
+    assertEquals(8.25, summary.semesterCredits, 0.001)
+    assertEquals(2.50, summary.semesterGpa, 0.001)
+    assertEquals("0.25", GpaCalculator.formatCredit(0.25))
+    assertEquals("4.0", GpaCalculator.formatCredit(4.0))
+  }
+
+  @Test
+  fun parsesZzu2024FiveLevelAndThreeLevelGradesWithoutFalsePassOnFailed() {
+    val sample = """
+      课程名称	学分	最终成绩
+      毛泽东思想概论	3.0	优
+      大学物理实验	1.5	良
+      工程训练	1.0	中
+      军训	0.5	及格
+      高等数学	4.0	不及格
+      毕业设计	14.0	通过
+      专业实习	2.0	不通过
+      创新创业实践	0.25	E
+    """.trimIndent()
+    val grades = ZzuPortalImporter.parseGradesFromTextOrHtml(sample)
+    assertEquals(8, grades.size)
+    assertEquals(95, grades[0].score)
+    assertEquals(85, grades[1].score)
+    assertEquals(75, grades[2].score)
+    assertEquals(65, grades[3].score)
+    assertEquals(0, grades[4].score) // 不及格 must be 0, NEVER 65!
+    assertEquals(14.0, grades[5].credit, 0.001)
+    assertEquals(80, grades[5].score) // 通过 -> 80 -> 3.2 GP
+    assertEquals(3.2, GpaCalculator.scoreToPoint(grades[5].score, GpaMode.ZZU_4_STEP), 0.001)
+    assertEquals(0, grades[6].score) // 不通过 -> 0
+    assertEquals(0.25, grades[7].credit, 0.001)
+    assertEquals(0, grades[7].score) // E -> 0
+  }
+
+  @Test
+  fun weekDatesAlwaysAlignToMondayEvenForNonMondayInput() {
+    // 2026-09-09 is a Wednesday; weekDates must snap to Monday 2026-09-07
+    val dates = ZzuScheduleMeta.weekDates("2026-09-09", 1)!!
+    assertEquals(7, dates.size)
+    assertEquals(DayOfWeek.MONDAY, dates.first().dayOfWeek)
+    assertEquals("2026-09-07", dates.first().toString())
+    assertEquals("2026-09-13", dates.last().toString())
+  }
+
+  @Test
+  fun importedGradesAreLockedAndNonGpaElectivesAreExcludedFromGpa() {
+    val sample = """
+      课程名称	课程性质	学分	最终成绩	绩点
+      数据结构与算法	必修	4.0	90	4.0
+      珠宝玉石鉴赏	通识选修	2.0	88	-
+      电影音乐赏析	公选	1.5	通过	0
+      大学英语	必修	2.0	84	3.2
+    """.trimIndent()
+    val grades = ZzuPortalImporter.parseGradesFromTextOrHtml(sample)
+    assertEquals(4, grades.size)
+
+    // All imported grades must be locked by default so sliders cannot alter them accidentally
+    assertTrue(grades.all { it.isLocked })
+    assertTrue(grades[0].countInGpa)
+    assertFalse(grades[1].countInGpa) // 通识选修 with "-" GPA
+    assertFalse(grades[2].countInGpa) // 公选 with 0 GPA despite passing
+    assertTrue(grades[3].countInGpa)
+
+    // Summary must exclude non-GPA electives from GPA numerator & denominator
+    val summary = GpaCalculator.summarize(grades, GpaMode.ZZU_4_STEP, priorCredits = 0.0, priorGpa = 0.0)
+    // Only 数据结构(4.0 * 4.0 = 16.0) + 大学英语(2.0 * 3.2 = 6.4) -> 22.4 / 6.0 = 3.733 -> 3.73
+    assertEquals(9.5, summary.semesterCredits, 0.001)
+    assertEquals(6.0, summary.gpaCredits, 0.001)
+    assertEquals(2, summary.excludedCourseCount)
+    assertEquals(3.73, summary.semesterGpa, 0.001)
+
+    // ViewModel must block slider score edits on locked courses until explicitly unlocked
+    val vm = CampusViewModel(
+      store = null,
+      initialState = CampusDefaults.createInitialState().copy(gpaCourses = grades),
+    )
+    val lockedId = grades[0].id
+    vm.updateGpaCourseScore(lockedId, 60)
+    assertEquals(90, vm.state.value.gpaCourses.first { it.id == lockedId }.score)
+
+    vm.toggleGpaCourseLocked(lockedId)
+    vm.updateGpaCourseScore(lockedId, 85)
+    assertEquals(85, vm.state.value.gpaCourses.first { it.id == lockedId }.score)
+
+    // Toggling countInGpa immediately updates excluded state
+    val electiveId = grades[1].id
+    vm.toggleGpaCourseCountInGpa(electiveId)
+    assertTrue(vm.state.value.gpaCourses.first { it.id == electiveId }.countInGpa)
   }
 }

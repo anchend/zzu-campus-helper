@@ -613,19 +613,39 @@ fun PortalImportOverlay(
   }
 
   previewGrades?.let { list ->
+    val noGpaCount = list.count { !it.countInGpa }
     AlertDialog(
       onDismissRequest = { previewGrades = null },
-      title = { Text("已识别 ${list.size} 门成绩", fontWeight = FontWeight.Bold) },
+      title = {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text("已识别 ${list.size} 门成绩（默认锁定）", fontWeight = FontWeight.Bold)
+          Text(
+            text = if (noGpaCount > 0) {
+              "已自动识别 $noGpaCount 门不计绩点选修课 · 点任意行可切换是否计入绩点"
+            } else {
+              "点击任意课程行可切换「计入绩点 / 不计绩点（如公选课）」"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+      },
       text = {
         LazyColumn(
           modifier = Modifier.height(280.dp),
           verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-          items(list) { g ->
+          items(list, key = { it.id }) { g ->
             Surface(
               shape = RoundedCornerShape(12.dp),
               color = MaterialTheme.colorScheme.surfaceContainerLow,
-              modifier = Modifier.fillMaxWidth(),
+              modifier = Modifier
+                .fillMaxWidth()
+                .clickable {
+                  previewGrades = list.map {
+                    if (it.id == g.id) it.copy(countInGpa = !it.countInGpa) else it
+                  }
+                },
             ) {
               Row(
                 modifier = Modifier
@@ -636,17 +656,45 @@ fun PortalImportOverlay(
               ) {
                 Column(modifier = Modifier.weight(1f)) {
                   Text(g.name, fontWeight = FontWeight.SemiBold)
-                  Text(
-                    text = "${g.credit} 学分",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+                  Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                  ) {
+                    Text(
+                      text = "${g.credit} 学分",
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                      shape = RoundedCornerShape(6.dp),
+                      color = if (g.countInGpa) {
+                        MaterialTheme.colorScheme.secondaryContainer
+                      } else {
+                        MaterialTheme.colorScheme.surfaceContainerHigh
+                      },
+                    ) {
+                      Text(
+                        text = if (g.countInGpa) "计入绩点" else "不计绩点",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (g.countInGpa) {
+                          MaterialTheme.colorScheme.onSecondaryContainer
+                        } else {
+                          MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                      )
+                    }
+                  }
                 }
                 Text(
                   text = "${g.score} 分",
                   style = MaterialTheme.typography.titleMedium,
                   fontWeight = FontWeight.Bold,
-                  color = MaterialTheme.colorScheme.primary,
+                  color = if (g.countInGpa) {
+                    MaterialTheme.colorScheme.primary
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                  },
                 )
               }
             }

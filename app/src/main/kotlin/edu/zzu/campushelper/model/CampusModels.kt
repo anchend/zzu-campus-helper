@@ -1,6 +1,7 @@
 package edu.zzu.campushelper.model
 
 import kotlinx.serialization.Serializable
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.temporal.ChronoUnit
@@ -89,7 +90,7 @@ enum class GpaMode(
   ZZU_4_STEP(
     label = "郑大 4.0 分段制",
     maxScale = 4.0,
-    formulaHint = "90+=4.0 · 85+=3.7 · 82+=3.3 · 78+=3.0 · 75+=2.7 · 72+=2.3 · 68+=2.0 · 64+=1.5 · 60+=1.0",
+    formulaHint = "2024官方标准：90+=4.0 · 85+=3.7 · 80+=3.2 · 75+=2.7 · 70+=2.2 · 65+=1.7 · 60+=1.2 · <60=0",
   ),
   LINEAR_5(
     label = "5.0 线性制",
@@ -109,6 +110,9 @@ data class GpaCourse(
   val name: String,
   val credit: Double,
   val score: Int,
+  val isLocked: Boolean = false,
+  val countInGpa: Boolean = true,
+  val officialGradePoint: Double? = null,
 )
 
 data class GpaSummary(
@@ -116,11 +120,28 @@ data class GpaSummary(
   val cumulativeGpa: Double,
   val weightedAverageScore: Double,
   val semesterCredits: Double,
+  val gpaCredits: Double,
+  val excludedCourseCount: Int,
   val totalCredits: Double,
   val standingHint: String,
 )
 
 object GpaCalculator {
+  /**
+   * 郑州大学教务部 2024 年普通本科百分制成绩与绩点官方对照表（升序，用于提分提示与校验）。
+   * 五级制对应：优/A=95(4.0)、良/B=85(3.7)、中/C=75(2.7)、及格/D=65(1.7)、不及格/E=0(0)。
+   * 三级制对应：优=95(4.0)、通过=80(3.2)、不通过=0(0)。
+   */
+  val zzu2024Thresholds: List<Pair<Int, Double>> = listOf(
+    60 to 1.2,
+    65 to 1.7,
+    70 to 2.2,
+    75 to 2.7,
+    80 to 3.2,
+    85 to 3.7,
+    90 to 4.0,
+  )
+
   fun scoreToPoint(score: Int, mode: GpaMode): Double {
     val clamped = score.coerceIn(0, 100)
     if (clamped < 60) return 0.0
@@ -128,17 +149,43 @@ object GpaCalculator {
       GpaMode.ZZU_4_STEP -> when {
         clamped >= 90 -> 4.0
         clamped >= 85 -> 3.7
-        clamped >= 82 -> 3.3
-        clamped >= 78 -> 3.0
+        clamped >= 80 -> 3.2
         clamped >= 75 -> 2.7
-        clamped >= 72 -> 2.3
-        clamped >= 68 -> 2.0
-        clamped >= 64 -> 1.5
-        else -> 1.0
+        clamped >= 70 -> 2.2
+        clamped >= 65 -> 1.7
+        else -> 1.2
       }
       GpaMode.LINEAR_5 -> ((clamped - 50) / 10.0).coerceIn(0.0, 5.0)
       GpaMode.LINEAR_4 -> (clamped / 25.0).coerceIn(0.0, 4.0)
     }
+  }
+
+  fun nextZzuBracketHint(score: Int, mode: GpaMode): String? {
+    if (mode != GpaMode.ZZU_4_STEP) return null
+    val clamped = score.coerceIn(0, 100)
+    val next = zzu2024Thresholds.firstOrNull { (threshold, _) ->
+      clamped < threshold && threshold - clamped <= 3
+    }
+    return next?.let { (threshold, targetGp) ->
+      "再提 ${threshold - clamped} 分冲到 $targetGp 档！"
+    }
+  }
+
+  fun formatCredit(credit: Double): String {
+    val rounded = round2(credit)
+    return when {
+      rounded % 1.0 == 0.0 -> "%.1f".format(rounded)
+      (rounded * 10.0) % 1.0 == 0.0 -> "%.1f".format(rounded)
+      else -> "%.2f".format(rounded)
+    }
+  }
+
+  fun coursePoint(course: GpaCourse, mode: GpaMode): Double? {
+    if (!course.countInGpa) return null
+    if (mode == GpaMode.ZZU_4_STEP && course.isLocked && course.officialGradePoint != null) {
+      return course.officialGradePoint.coerceIn(0.0, mode.maxScale)
+    }
+    return scoreToPoint(course.score, mode)
   }
 
   fun summarize(
@@ -148,16 +195,19 @@ object GpaCalculator {
     priorGpa: Double = 0.0,
   ): GpaSummary {
     val validCourses = courses.filter { it.credit > 0.0 }
+    val countedCourses = validCourses.filter { it.countInGpa }
+    val excludedCount = validCourses.size - countedCourses.size
     val semCredits = validCourses.sumOf { it.credit }
-    val semWeightedPoints = validCourses.sumOf { scoreToPoint(it.score, mode) * it.credit }
-    val semWeightedScore = validCourses.sumOf { it.score * it.credit }
+    val gpaCredits = countedCourses.sumOf { it.credit }
+    val semWeightedPoints = countedCourses.sumOf { (coursePoint(it, mode) ?: 0.0) * it.credit }
+    val semWeightedScore = countedCourses.sumOf { it.score * it.credit }
 
-    val semesterGpa = if (semCredits > 0.0) semWeightedPoints / semCredits else 0.0
-    val weightedAverageScore = if (semCredits > 0.0) semWeightedScore / semCredits else 0.0
+    val semesterGpa = if (gpaCredits > 0.0) semWeightedPoints / gpaCredits else 0.0
+    val weightedAverageScore = if (gpaCredits > 0.0) semWeightedScore / gpaCredits else 0.0
 
     val safePriorCredits = max(0.0, priorCredits)
     val safePriorGpa = priorGpa.coerceIn(0.0, mode.maxScale)
-    val totalCredits = safePriorCredits + semCredits
+    val totalCredits = safePriorCredits + gpaCredits
     val cumulativeGpa = if (totalCredits > 0.0) {
       (safePriorCredits * safePriorGpa + semWeightedPoints) / totalCredits
     } else {
@@ -166,7 +216,7 @@ object GpaCalculator {
 
     val ratio = if (mode.maxScale > 0.0) cumulativeGpa / mode.maxScale else 0.0
     val standingHint = when {
-      totalCredits == 0.0 -> "添加课程开始模拟绩点"
+      totalCredits == 0.0 -> "添加计入绩点的课程开始测算"
       ratio >= 0.90 -> "冲刺保研 / 国家奖学金强竞争区间"
       ratio >= 0.82 -> "优秀 · 校级奖学金稳定区间"
       ratio >= 0.72 -> "良好 · 重点突破高学分核心课可明显拉升"
@@ -178,8 +228,10 @@ object GpaCalculator {
       semesterGpa = round2(semesterGpa),
       cumulativeGpa = round2(cumulativeGpa),
       weightedAverageScore = round1(weightedAverageScore),
-      semesterCredits = round1(semCredits),
-      totalCredits = round1(totalCredits),
+      semesterCredits = round2(semCredits),
+      gpaCredits = round2(gpaCredits),
+      excludedCourseCount = excludedCount,
+      totalCredits = round2(totalCredits),
       standingHint = standingHint,
     )
   }
@@ -489,12 +541,13 @@ object ZzuScheduleMeta {
   }
 
   /**
-   * 计算指定周次的周一到周日日期列表（用于课表表头展示具体日期）。
+   * 计算指定周次的周一到周日日期列表（用于课表表头展示具体日期，自动对齐到该周周一）。
    */
   fun weekDates(semesterStartDateIso: String, week: Int): List<LocalDate>? {
     if (semesterStartDateIso.isBlank()) return null
     val start = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull() ?: return null
-    val weekStart = start.plusWeeks((week - 1).toLong())
+    val mondayStart = start.with(DayOfWeek.MONDAY)
+    val weekStart = mondayStart.plusWeeks((week - 1).toLong())
     return List(7) { offset -> weekStart.plusDays(offset.toLong()) }
   }
 }

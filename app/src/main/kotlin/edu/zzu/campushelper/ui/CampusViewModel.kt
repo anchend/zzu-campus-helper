@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
@@ -60,8 +61,9 @@ class CampusViewModel(
 
   fun setSemesterStartDate(isoDate: String) {
     val parsed = runCatching { LocalDate.parse(isoDate.trim()) }.getOrNull() ?: return
-    val computedWeek = ((ChronoUnit.DAYS.between(parsed, LocalDate.now()) / 7L) + 1L).toInt().coerceIn(1, 25)
-    mutate { it.copy(semesterStartDateIso = parsed.toString(), currentWeek = computedWeek) }
+    val mondayStart = parsed.with(DayOfWeek.MONDAY)
+    val computedWeek = ((ChronoUnit.DAYS.between(mondayStart, LocalDate.now()) / 7L) + 1L).toInt().coerceIn(1, 25)
+    mutate { it.copy(semesterStartDateIso = mondayStart.toString(), currentWeek = computedWeek) }
   }
 
   fun addOrUpdateCourse(course: CourseItem) {
@@ -167,20 +169,68 @@ class CampusViewModel(
     mutate { s ->
       s.copy(
         gpaCourses = s.gpaCourses.map {
-          if (it.id == id) it.copy(score = newScore.coerceIn(0, 100)) else it
+          if (it.id == id && !it.isLocked) {
+            it.copy(score = newScore.coerceIn(0, 100), officialGradePoint = null)
+          } else {
+            it
+          }
         },
       )
     }
   }
 
-  fun addGpaCourse(name: String, credit: Double, score: Int) {
-    val item = GpaCourse(
-      id = UUID.randomUUID().toString(),
-      name = name.trim(),
-      credit = credit.coerceIn(0.5, 12.0),
-      score = score.coerceIn(0, 100),
+  fun toggleGpaCourseLocked(id: String) {
+    mutate { s ->
+      s.copy(
+        gpaCourses = s.gpaCourses.map {
+          if (it.id == id) it.copy(isLocked = !it.isLocked) else it
+        },
+      )
+    }
+  }
+
+  fun toggleGpaCourseCountInGpa(id: String) {
+    mutate { s ->
+      s.copy(
+        gpaCourses = s.gpaCourses.map {
+          if (it.id == id) it.copy(countInGpa = !it.countInGpa) else it
+        },
+      )
+    }
+  }
+
+  fun saveGpaCourse(course: GpaCourse) {
+    val sanitized = course.copy(
+      name = course.name.trim(),
+      credit = course.credit.coerceIn(0.25, 20.0),
+      score = course.score.coerceIn(0, 100),
     )
-    mutate { s -> s.copy(gpaCourses = s.gpaCourses + item) }
+    if (sanitized.name.isBlank()) return
+    mutate { s ->
+      val prev = s.gpaCourses.firstOrNull { it.id == sanitized.id }
+      val finalCourse = if (prev != null && prev.score != sanitized.score) {
+        sanitized.copy(officialGradePoint = null)
+      } else {
+        sanitized
+      }
+      val updated = if (prev != null) {
+        s.gpaCourses.map { if (it.id == finalCourse.id) finalCourse else it }
+      } else {
+        s.gpaCourses + finalCourse
+      }
+      s.copy(gpaCourses = updated)
+    }
+  }
+
+  fun addGpaCourse(name: String, credit: Double, score: Int) {
+    saveGpaCourse(
+      GpaCourse(
+        id = UUID.randomUUID().toString(),
+        name = name.trim(),
+        credit = credit.coerceIn(0.25, 20.0),
+        score = score.coerceIn(0, 100),
+      ),
+    )
   }
 
   fun restoreGpaCourse(course: GpaCourse) {
@@ -195,15 +245,15 @@ class CampusViewModel(
 
   fun importGpaCoursesFromSchedule() {
     mutate { s ->
-      val existingNames = s.gpaCourses.map { it.name }.toSet()
+      val existingNames = s.gpaCourses.map { it.name.trim() }.toSet()
       val imported = s.courses
-        .distinctBy { it.name }
-        .filter { it.name !in existingNames }
+        .distinctBy { it.name.trim() }
+        .filter { it.name.trim() !in existingNames }
         .map { course ->
           GpaCourse(
             id = UUID.randomUUID().toString(),
-            name = course.name,
-            credit = course.credit.coerceAtLeast(0.5),
+            name = course.name.trim(),
+            credit = course.credit.coerceIn(0.25, 20.0),
             score = 85,
           )
         }
@@ -214,11 +264,18 @@ class CampusViewModel(
   fun importGpaCourses(imported: List<GpaCourse>, replaceExisting: Boolean) {
     if (imported.isEmpty()) return
     mutate { s ->
+      val cleaned = imported.map {
+        it.copy(
+          name = it.name.trim(),
+          credit = it.credit.coerceIn(0.25, 20.0),
+          score = it.score.coerceIn(0, 100),
+        )
+      }
       val next = if (replaceExisting) {
-        imported
+        cleaned
       } else {
         val existingNames = s.gpaCourses.map { it.name.trim() }.toSet()
-        s.gpaCourses + imported.distinctBy { it.name.trim() }.filter { it.name.trim() !in existingNames }
+        s.gpaCourses + cleaned.distinctBy { it.name }.filter { it.name !in existingNames }
       }
       s.copy(gpaCourses = next)
     }
