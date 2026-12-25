@@ -1,6 +1,8 @@
 package edu.zzu.campushelper.ui.canteen
 
+import android.content.Intent
 import android.graphics.Paint
+import android.net.Uri
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
@@ -44,13 +46,15 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.LocationOn
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Navigation
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Settings as SettingsIcon
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
@@ -66,6 +70,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +107,8 @@ import edu.zzu.campushelper.ui.theme.LocalBottomNavClearance
 import edu.zzu.campushelper.ui.theme.LocalIsDarkTheme
 import edu.zzu.campushelper.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
+import java.net.URLEncoder
+import java.util.UUID
 import kotlin.random.Random
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -110,25 +117,31 @@ fun CanteenScreen(
   selectedCampus: ZzuCampus,
   spots: List<CanteenSpot>,
   recentDraws: List<String>,
+  excludeRecentDraws: Boolean = false,
   onSelectCampus: (ZzuCampus) -> Unit,
+  onToggleExcludeRecentDraws: (Boolean) -> Unit = {},
   onRecordDraw: (String) -> Unit,
-  onAddCustomSpot: (String, CampusArea, String, Int, String) -> Unit,
+  onSaveSpot: (CanteenSpot) -> Unit,
   onRestoreSpot: (CanteenSpot) -> Unit,
   onDeleteSpot: (String) -> Unit,
   onRestoreDefaults: (ZzuCampus) -> Unit,
   onOpenMapImport: () -> Unit,
-  onOpenThemePicker: () -> Unit,
+  onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  var selectedArea by remember { mutableStateOf<CampusArea?>(null) }
-  var budgetCap by remember { mutableStateOf<Int?>(null) }
+  var selectedAreaName by rememberSaveable { mutableStateOf<String?>(null) }
+  val selectedArea = remember(selectedAreaName) {
+    selectedAreaName?.let { n -> CampusArea.entries.firstOrNull { it.name == n } }
+  }
+  var budgetCap by rememberSaveable { mutableStateOf<Int?>(null) }
   var selectedSpot by remember { mutableStateOf<CanteenSpot?>(null) }
   var isSpinning by remember { mutableStateOf(false) }
-  var showAddDialog by remember { mutableStateOf(false) }
+  var showEditorDialog by remember { mutableStateOf(false) }
+  var editingSpot by remember { mutableStateOf<CanteenSpot?>(null) }
 
   LaunchedEffect(selectedCampus) {
-    if (selectedArea != null && selectedArea?.campus != selectedCampus) {
-      selectedArea = null
+    if (selectedArea != null && selectedArea.campus != selectedCampus) {
+      selectedAreaName = null
     }
     if (selectedSpot != null && selectedSpot?.resolvedCampus() != selectedCampus) {
       selectedSpot = null
@@ -152,16 +165,40 @@ fun CanteenScreen(
   val campusSpots = remember(spots, selectedCampus) {
     spots.filter { it.resolvedCampus() == selectedCampus }
   }
-  val filteredSpots = remember(campusSpots, selectedArea, budgetCap) {
-    campusSpots.filter { spot ->
+  val recentBlockedSet = remember(recentDraws, excludeRecentDraws) {
+    if (excludeRecentDraws) recentDraws.take(3).toSet() else emptySet()
+  }
+  val filteredSpots = remember(campusSpots, selectedArea, budgetCap, recentBlockedSet) {
+    val base = campusSpots.filter { spot ->
       val areaOk = selectedArea == null || spot.area == selectedArea
       val budgetOk = budgetCap == null || spot.avgPrice <= budgetCap!!
       areaOk && budgetOk
+    }
+    if (recentBlockedSet.isEmpty()) {
+      base
+    } else {
+      val nonRecent = base.filterNot { it.name in recentBlockedSet }
+      nonRecent.ifEmpty { base }
     }
   }
 
   val rotation = remember { Animatable(0f) }
   val scope = rememberCoroutineScope()
+
+  fun openSpotInMap(spot: CanteenSpot) {
+    val query = "郑州大学${selectedCampus.label} ${spot.area.label} ${spot.name}"
+    val geoIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${Uri.encode(query)}"))
+    runCatching {
+      context.startActivity(geoIntent)
+    }.onFailure {
+      val webUrl = "https://ditu.amap.com/search?query=${URLEncoder.encode(query, "UTF-8")}"
+      runCatching {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)))
+      }.onFailure {
+        scope.launch { snackbarHostState.showSnackbar("未找到可用地图或浏览器应用") }
+      }
+    }
+  }
 
   fun spinWheel() {
     val candidates = filteredSpots
@@ -249,7 +286,6 @@ fun CanteenScreen(
               )
             }
             Spacer(Modifier.width(8.dp))
-            // Unified Floating Liquid Glass Action Capsule
             LiquidGlassSurface(
               shape = CircleShape,
               elevation = if (isDark) 10.dp else 8.dp,
@@ -300,12 +336,12 @@ fun CanteenScreen(
                     .bounceClick(
                       pressedScale = 0.90f,
                       haptic = AppleHapticType.CONFIRM,
-                      onClick = onOpenThemePicker,
+                      onClick = onOpenSettings,
                     ),
                 ) {
                   Icon(
-                    Icons.Rounded.Palette,
-                    contentDescription = "切换主题配色",
+                    Icons.Rounded.SettingsIcon,
+                    contentDescription = "偏好与工具中心",
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(19.dp),
                   )
@@ -315,14 +351,14 @@ fun CanteenScreen(
           }
         }
 
-        // Campus Switcher (Apple-style Sliding Segmented Control)
+        // Campus Switcher
         item {
           CampusSegmentedSwitcher(
             selectedCampus = selectedCampus,
             enabled = !isSpinning,
             onSelectCampus = { campus ->
               if (campus != selectedCampus) {
-                selectedArea = null
+                selectedAreaName = null
                 selectedSpot = null
                 onSelectCampus(campus)
               }
@@ -330,7 +366,7 @@ fun CanteenScreen(
           )
         }
 
-        // Area & Budget Filter Pills
+        // Area, Budget & Anti-Repeat Filter Pills
         item {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FlowRow(
@@ -341,14 +377,16 @@ fun CanteenScreen(
                 label = if (selectedCampus == ZzuCampus.MAIN) "全部园区" else "全部食堂",
                 selected = selectedArea == null,
                 enabled = !isSpinning,
-                onClick = { selectedArea = null },
+                onClick = { selectedAreaName = null },
               )
               campusAreas.forEach { area ->
                 CanteenFilterPill(
                   label = area.label,
                   selected = selectedArea == area,
                   enabled = !isSpinning,
-                  onClick = { selectedArea = if (selectedArea == area) null else area },
+                  onClick = {
+                    selectedAreaName = if (selectedArea == area) null else area.name
+                  },
                 )
               }
             }
@@ -374,11 +412,19 @@ fun CanteenScreen(
                 enabled = !isSpinning,
                 onClick = { budgetCap = if (budgetCap == 20) null else 20 },
               )
+              if (recentDraws.isNotEmpty()) {
+                CanteenFilterPill(
+                  label = "防吃腻(排除近3次)",
+                  selected = excludeRecentDraws,
+                  enabled = !isSpinning,
+                  onClick = { onToggleExcludeRecentDraws(!excludeRecentDraws) },
+                )
+              }
             }
           }
         }
 
-        // Wheel Card (solid elevated Apple surface)
+        // Wheel Card
         item {
           val wheelCardShape = RoundedCornerShape(24.dp)
           Surface(
@@ -465,7 +511,7 @@ fun CanteenScreen(
           }
         }
 
-        // Winner Result Card (solid elevated card with subtle tertiary accent wash)
+        // Winner Result Card with 1-Tap Map Navigation
         selectedSpot?.let { spot ->
           item {
             val winnerShape = RoundedCornerShape(22.dp)
@@ -546,19 +592,35 @@ fun CanteenScreen(
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                  Icon(
-                    Icons.Rounded.LocationOn,
-                    contentDescription = null,
-                    modifier = Modifier.size(16.dp),
-                    tint = tertiary,
-                  )
-                  Spacer(Modifier.width(7.dp))
-                  Text(
-                    text = spot.locationHint,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                  )
+                Row(
+                  modifier = Modifier.fillMaxWidth(),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                      Icons.Rounded.LocationOn,
+                      contentDescription = null,
+                      modifier = Modifier.size(16.dp),
+                      tint = tertiary,
+                    )
+                    Spacer(Modifier.width(7.dp))
+                    Text(
+                      text = spot.locationHint,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                  }
+                  Spacer(Modifier.width(8.dp))
+                  OutlinedButton(
+                    onClick = { openSpotInMap(spot) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    shape = CircleShape,
+                  ) {
+                    Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("地图导航", style = MaterialTheme.typography.labelMedium)
+                  }
                 }
               }
             }
@@ -601,18 +663,25 @@ fun CanteenScreen(
           }
         }
 
-        // Candidate List Header with direct Add & Restore Defaults actions
+        // Candidate List Header
         item {
           Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            Text(
-              text = "转盘候选选项 (${filteredSpots.size}个)",
-              style = MaterialTheme.typography.titleMedium.tabularNumbers(),
-              color = MaterialTheme.colorScheme.onBackground,
-            )
+            Column {
+              Text(
+                text = "转盘候选选项 (${filteredSpots.size}个)",
+                style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              Text(
+                text = "点任意档口卡片可修改菜品与均价",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+              )
+            }
             Row(
               horizontalArrangement = Arrangement.spacedBy(6.dp),
               verticalAlignment = Alignment.CenterVertically,
@@ -652,7 +721,10 @@ fun CanteenScreen(
                   .bounceClick(
                     pressedScale = 0.94f,
                     haptic = AppleHapticType.TAP,
-                    onClick = { showAddDialog = true },
+                    onClick = {
+                      editingSpot = null
+                      showEditorDialog = true
+                    },
                   ),
               ) {
                 Row(
@@ -689,11 +761,21 @@ fun CanteenScreen(
                 ambientColor = Color.Black.copy(alpha = 0.05f),
                 spotColor = Color.Black.copy(alpha = 0.05f),
               )
+              .clip(spotShape)
               .then(
                 if (isDark) {
                   Modifier.border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f), spotShape)
                 } else {
                   Modifier
+                },
+              )
+              .bounceClick(
+                enabled = !isSpinning,
+                pressedScale = 0.98f,
+                haptic = AppleHapticType.TAP,
+                onClick = {
+                  editingSpot = spot
+                  showEditorDialog = true
                 },
               ),
             shape = spotShape,
@@ -771,7 +853,6 @@ fun CanteenScreen(
         }
       }
 
-      // Subtle Top Edge Fade under transparent status bar when scrolled
       if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
         Box(
           modifier = Modifier
@@ -789,7 +870,6 @@ fun CanteenScreen(
         )
       }
 
-      // Floating Liquid Glass Add Spot Button
       LiquidGlassSurface(
         shape = CircleShape,
         elevation = if (isDark) 16.dp else 12.dp,
@@ -801,7 +881,10 @@ fun CanteenScreen(
           .bounceClick(
             pressedScale = 0.91f,
             haptic = AppleHapticType.TAP,
-            onClick = { showAddDialog = true },
+            onClick = {
+              editingSpot = null
+              showEditorDialog = true
+            },
           ),
       ) {
         Box(
@@ -823,17 +906,21 @@ fun CanteenScreen(
     }
   }
 
-  if (showAddDialog) {
-    AddCanteenSpotDialog(
+  if (showEditorDialog) {
+    CanteenSpotEditorDialog(
+      initial = editingSpot,
       initialCampus = selectedCampus,
-      onDismiss = { showAddDialog = false },
-      onConfirm = { name, area, dishes, price, hint ->
+      onDismiss = { showEditorDialog = false },
+      onConfirm = { savedSpot ->
         haptics.confirm()
-        onAddCustomSpot(name, area, dishes, price, hint)
-        if (area.campus != selectedCampus) {
-          onSelectCampus(area.campus)
+        onSaveSpot(savedSpot)
+        if (selectedSpot?.id == savedSpot.id) {
+          selectedSpot = savedSpot
         }
-        showAddDialog = false
+        if (savedSpot.area.campus != selectedCampus) {
+          onSelectCampus(savedSpot.area.campus)
+        }
+        showEditorDialog = false
       },
     )
   }
@@ -1064,7 +1151,6 @@ private fun CanteenSpinningWheel(
             topLeft = topLeft,
             size = arcSize,
           )
-          // Radially aligned distinctive short shop label so slices never collide
           val midAngle = startAngle + sliceAngle / 2f
           val shortLabel = wheelShortLabel(spot)
           drawContext.canvas.nativeCanvas.apply {
@@ -1083,7 +1169,6 @@ private fun CanteenSpinningWheel(
         }
       }
 
-      // Subtle outer precision ring
       drawCircle(
         color = outerRingColor,
         radius = radius + 2.dp.toPx(),
@@ -1091,12 +1176,10 @@ private fun CanteenSpinningWheel(
         style = Stroke(width = 2.dp.toPx()),
       )
 
-      // Center Hub
       drawCircle(color = rimColor, radius = 22.dp.toPx(), center = center)
       drawCircle(color = pointerColor, radius = 16.dp.toPx(), center = center)
       drawCircle(color = hubColor, radius = 5.dp.toPx(), center = center)
 
-      // Top Pointer Triangle
       val pointerPath = Path().apply {
         moveTo(center.x, center.y - radius + 10.dp.toPx())
         lineTo(center.x - 12.dp.toPx(), center.y - radius - 10.dp.toPx())
@@ -1110,17 +1193,19 @@ private fun CanteenSpinningWheel(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun AddCanteenSpotDialog(
+private fun CanteenSpotEditorDialog(
+  initial: CanteenSpot?,
   initialCampus: ZzuCampus,
   onDismiss: () -> Unit,
-  onConfirm: (String, CampusArea, String, Int, String) -> Unit,
+  onConfirm: (CanteenSpot) -> Unit,
 ) {
-  var name by remember { mutableStateOf("") }
-  var campus by remember { mutableStateOf(initialCampus) }
-  var area by remember { mutableStateOf(CampusArea.defaultCustomAreaFor(initialCampus)) }
-  var dishes by remember { mutableStateOf("") }
-  var priceText by remember { mutableStateOf("15") }
-  var hint by remember { mutableStateOf("") }
+  var name by remember { mutableStateOf(initial?.name ?: "") }
+  var campus by remember { mutableStateOf(initial?.resolvedCampus() ?: initialCampus) }
+  var area by remember { mutableStateOf(initial?.area ?: CampusArea.defaultCustomAreaFor(initialCampus)) }
+  var windowInfo by remember { mutableStateOf(initial?.windowInfo ?: "") }
+  var dishes by remember { mutableStateOf(initial?.signatureDishes ?: "") }
+  var priceText by remember { mutableStateOf((initial?.avgPrice ?: 15).toString()) }
+  var hint by remember { mutableStateOf(initial?.locationHint ?: "") }
 
   val availableAreas = remember(campus) { CampusArea.areasFor(campus) }
   val placeholderName = when (campus) {
@@ -1132,7 +1217,7 @@ private fun AddCanteenSpotDialog(
 
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text("添加私藏干饭档口", fontWeight = FontWeight.Bold) },
+    title = { Text(if (initial == null) "添加私藏干饭档口" else "编辑干饭档口", fontWeight = FontWeight.Bold) },
     text = {
       Column(
         modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -1174,7 +1259,7 @@ private fun AddCanteenSpotDialog(
         OutlinedTextField(
           value = dishes,
           onValueChange = { dishes = it },
-          label = { Text("推荐菜品") },
+          label = { Text("推荐招牌菜") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -1188,23 +1273,42 @@ private fun AddCanteenSpotDialog(
             modifier = Modifier.width(100.dp),
           )
           OutlinedTextField(
-            value = hint,
-            onValueChange = { hint = it },
-            label = { Text("位置/备注") },
+            value = windowInfo,
+            onValueChange = { windowInfo = it },
+            label = { Text("楼层/窗口(选填)") },
             singleLine = true,
             modifier = Modifier.weight(1f),
           )
         }
+        OutlinedTextField(
+          value = hint,
+          onValueChange = { hint = it },
+          label = { Text("位置/备注") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
       }
     },
     confirmButton = {
       Button(
         enabled = name.isNotBlank(),
         onClick = {
-          onConfirm(name, area, dishes, priceText.toIntOrNull() ?: 15, hint)
+          onConfirm(
+            CanteenSpot(
+              id = initial?.id ?: UUID.randomUUID().toString(),
+              name = name.trim(),
+              area = area,
+              signatureDishes = dishes.trim().ifEmpty { "自选招牌菜" },
+              avgPrice = (priceText.toIntOrNull() ?: 15).coerceIn(5, 300),
+              locationHint = hint.trim().ifEmpty { "${area.campus.label} · ${area.label}私藏推荐" },
+              windowInfo = windowInfo.trim(),
+              isCustom = initial?.isCustom ?: true,
+              campus = area.campus,
+            ),
+          )
         },
       ) {
-        Text("加入转盘")
+        Text(if (initial == null) "加入转盘" else "保存修改")
       }
     },
     dismissButton = {

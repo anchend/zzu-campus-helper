@@ -1,0 +1,18 @@
+// Keep non-ASCII dependency paths out of the Windows JDK test worker argument file.
+allprojects {
+    tasks.withType(Test).configureEach { task ->
+        def dest = project.layout.buildDirectory.dir("ascii-test-jars").get().asFile
+        task.doFirst {
+            dest.mkdirs()
+            def paths = task.classpath.files.toList().withIndex().collect { entry, index ->
+                if (entry.isFile() && !entry.path.chars().allMatch { it < 128 }) {
+                    def target = new File(dest, index.toString() + ".jar")
+                    java.nio.file.Files.copy(entry.toPath(), target.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+                    return target
+                }
+                return entry
+            }
+            task.classpath = project.files(paths)
+        }
+    }
+}

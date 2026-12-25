@@ -13,11 +13,12 @@ android {
     applicationId = "edu.zzu.campushelper"
     minSdk = 26
     targetSdk = 37
-    versionCode = 4
-    versionName = "2.1.0"
+    versionCode = 10
+    versionName = "2.5.0"
   }
 
-  val keystorePropsFile = rootProject.file("keystore.properties")
+  val signingDir = System.getenv("ZZU_SIGNING_DIR")?.let { rootProject.file(it) } ?: rootProject.projectDir
+  val keystorePropsFile = signingDir.resolve("keystore.properties")
   val hasReleaseKeystore = keystorePropsFile.exists()
   val keystoreProps = Properties().apply {
     if (hasReleaseKeystore) {
@@ -28,7 +29,7 @@ android {
   signingConfigs {
     if (hasReleaseKeystore) {
       create("release") {
-        storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
+        storeFile = signingDir.resolve(keystoreProps.getProperty("storeFile"))
         storePassword = keystoreProps.getProperty("storePassword")
         keyAlias = keystoreProps.getProperty("keyAlias")
         keyPassword = keystoreProps.getProperty("keyPassword")
@@ -37,8 +38,19 @@ android {
   }
 
   buildTypes {
+    debug {
+      // Reuse release keystore when configured so debug and release builds can overwrite-install without losing local data
+      if (hasReleaseKeystore) {
+        signingConfig = signingConfigs.getByName("release")
+      }
+    }
     release {
-      isMinifyEnabled = false
+      isMinifyEnabled = true
+      isShrinkResources = true
+      // Keep Release APK lean on modern 64-bit Android phones while Debug supports all emulator ABIs
+      ndk {
+        abiFilters += "arm64-v8a"
+      }
       if (hasReleaseKeystore) {
         signingConfig = signingConfigs.getByName("release")
       }
@@ -52,8 +64,14 @@ android {
   buildFeatures {
     compose = true
     aidl = false
-    buildConfig = false
+    buildConfig = true
     shaders = false
+  }
+
+  testOptions {
+    unitTests {
+      isReturnDefaultValues = true
+    }
   }
 
   packaging {
@@ -83,30 +101,26 @@ dependencies {
   implementation(libs.androidx.lifecycle.runtime.compose)
   implementation(libs.androidx.lifecycle.viewmodel.compose)
 
-  // Compose
+  // Compose & Serialization & Offline Chinese OCR
   implementation(libs.androidx.compose.ui)
   implementation(libs.androidx.compose.ui.tooling.preview)
   implementation(libs.androidx.compose.material3)
   implementation(libs.androidx.compose.material.icons.extended)
   implementation(libs.kotlinx.serialization.json)
+  implementation(libs.mlkit.text.recognition.chinese)
+
   // Tooling
   debugImplementation(libs.androidx.compose.ui.tooling)
-  // Instrumented tests
   androidTestImplementation(libs.androidx.compose.ui.test.junit4)
   debugImplementation(libs.androidx.compose.ui.test.manifest)
 
-  // Local tests: jUnit, coroutines, Android runner
+  // Local unit tests
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
 
-  // Instrumented tests: jUnit rules and runners
+  // Instrumented tests
   androidTestImplementation(libs.androidx.test.core)
   androidTestImplementation(libs.androidx.test.ext.junit)
   androidTestImplementation(libs.androidx.test.runner)
   androidTestImplementation(libs.androidx.test.espresso.core)
-
-  // Navigation
-  implementation(libs.androidx.navigation3.ui)
-  implementation(libs.androidx.navigation3.runtime)
-  implementation(libs.androidx.lifecycle.viewmodel.navigation3)
 }

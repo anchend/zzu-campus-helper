@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,18 +31,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
-import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +66,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -88,6 +95,13 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.roundToInt
 
+private enum class GpaSortOption(val label: String) {
+  DEFAULT("默认顺序"),
+  CREDIT_DESC("学分最高优先"),
+  SCORE_DESC("分数从高到低"),
+  BOOST_FIRST("冲档提分优先"),
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun GpaScreen(
@@ -99,18 +113,30 @@ fun GpaScreen(
   onUpdatePrior: (Double, Double) -> Unit,
   onScoreChange: (String, Int) -> Unit,
   onToggleLocked: (String) -> Unit,
+  onSetAllLocked: (Boolean) -> Unit = {},
   onToggleCountInGpa: (String) -> Unit,
   onSaveCourse: (GpaCourse) -> Unit,
   onRestoreCourse: (GpaCourse) -> Unit,
+  onRestoreCourses: (List<GpaCourse>) -> Unit = {},
   onDeleteCourse: (String) -> Unit,
+  onClearAllCourses: () -> List<GpaCourse> = { emptyList() },
   onImportFromSchedule: () -> Unit,
   onOpenPortalImport: () -> Unit,
-  onOpenThemePicker: () -> Unit,
+  onOpenSettings: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   var showEditorDialog by remember { mutableStateOf(false) }
   var editingCourse by remember { mutableStateOf<GpaCourse?>(null) }
   var showPriorDialog by remember { mutableStateOf(false) }
+  var showTargetDialog by remember { mutableStateOf(false) }
+  var showBatchMenu by remember { mutableStateOf(false) }
+  var showSortMenu by remember { mutableStateOf(false) }
+  var selectedSemesterFilter by rememberSaveable { mutableStateOf<String?>(null) }
+  var sortOptionName by rememberSaveable { mutableStateOf(GpaSortOption.DEFAULT.name) }
+  val sortOption = remember(sortOptionName) {
+    GpaSortOption.entries.firstOrNull { it.name == sortOptionName } ?: GpaSortOption.DEFAULT
+  }
+
   val snackbarHostState = remember { SnackbarHostState() }
   val scope = rememberCoroutineScope()
   val haptics = rememberAppleHaptics()
@@ -119,8 +145,47 @@ fun GpaScreen(
   val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
   val listState = rememberLazyListState()
 
-  val summary = remember(courses, mode, priorCredits, priorGpa) {
+  val semesterGroups = remember(courses, mode) {
+    GpaCalculator.groupBySemester(courses, mode)
+  }
+  val hasMultipleSemesters = remember(semesterGroups) {
+    semesterGroups.size > 1 || semesterGroups.any { it.semesterKey.isNotBlank() }
+  }
+  val activeSemesterKey = remember(selectedSemesterFilter, semesterGroups) {
+    selectedSemesterFilter?.takeIf { key -> semesterGroups.any { it.semesterKey == key } }
+  }
+
+  val visibleCourses = remember(courses, activeSemesterKey, sortOption, mode) {
+    val base = if (activeSemesterKey == null) {
+      courses
+    } else {
+      courses.filter { it.semester.trim() == activeSemesterKey }
+    }
+    when (sortOption) {
+      GpaSortOption.DEFAULT -> base
+      GpaSortOption.CREDIT_DESC -> base.sortedByDescending { it.credit }
+      GpaSortOption.SCORE_DESC -> base.sortedByDescending { it.score }
+      GpaSortOption.BOOST_FIRST -> base.sortedWith(
+        compareByDescending<GpaCourse> { GpaCalculator.nextZzuBracketHint(it.score, mode) != null && it.countInGpa }
+          .thenByDescending { it.credit }
+          .thenBy { it.score },
+      )
+    }
+  }
+
+  val totalSummary = remember(courses, mode, priorCredits, priorGpa) {
     GpaCalculator.summarize(courses, mode, priorCredits, priorGpa)
+  }
+  val activeViewSummary = remember(visibleCourses, mode, activeSemesterKey, totalSummary) {
+    if (activeSemesterKey == null) {
+      totalSummary
+    } else {
+      GpaCalculator.summarize(visibleCourses, mode, priorCredits = 0.0, priorGpa = 0.0)
+    }
+  }
+
+  val knownSemesters = remember(semesterGroups) {
+    semesterGroups.map { it.semesterKey }.filter { it.isNotBlank() }
   }
 
   Scaffold(
@@ -164,37 +229,135 @@ fun GpaScreen(
               )
               Spacer(Modifier.height(2.dp))
               Text(
-                text = "导入成绩自动固定防误滑，模拟课程可滑动测算",
+                text = "支持多学期分组、目标绩点反推与防误滑锁定",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
               )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(8.dp))
             LiquidGlassSurface(
               shape = CircleShape,
               elevation = if (isDark) 10.dp else 8.dp,
               blurRadius = 14.dp,
-              modifier = Modifier
-                .size(40.dp)
-                .bounceClick(
-                  pressedScale = 0.92f,
-                  haptic = AppleHapticType.CONFIRM,
-                  onClick = onOpenThemePicker,
-                ),
+              modifier = Modifier.height(40.dp),
             ) {
-              Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Icon(
-                  Icons.Rounded.Palette,
-                  contentDescription = "切换主题配色",
-                  tint = MaterialTheme.colorScheme.onSurface,
-                  modifier = Modifier.size(20.dp),
-                )
+              Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                  .fillMaxHeight()
+                  .padding(horizontal = 4.dp),
+              ) {
+                Box {
+                  Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                      .size(34.dp)
+                      .clip(CircleShape)
+                      .bounceClick(
+                        pressedScale = 0.90f,
+                        haptic = AppleHapticType.TAP,
+                        onClick = { showBatchMenu = true },
+                      ),
+                  ) {
+                    Icon(
+                      Icons.Rounded.MoreVert,
+                      contentDescription = "成绩批量管理",
+                      tint = MaterialTheme.colorScheme.onSurface,
+                      modifier = Modifier.size(19.dp),
+                    )
+                  }
+                  DropdownMenu(expanded = showBatchMenu, onDismissRequest = { showBatchMenu = false }) {
+                    DropdownMenuItem(
+                      text = { Text("目标 GPA 冲刺反推计算器") },
+                      onClick = {
+                        showBatchMenu = false
+                        showTargetDialog = true
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("一键解锁全部课程（开启滑块模拟）") },
+                      onClick = {
+                        showBatchMenu = false
+                        haptics.confirm()
+                        onSetAllLocked(false)
+                        scope.launch {
+                          snackbarHostState.showSnackbar("已解锁全部课程，可拖动滑块模拟提分")
+                        }
+                      },
+                    )
+                    DropdownMenuItem(
+                      text = { Text("一键固定全部成绩（隐藏滑块防误触）") },
+                      onClick = {
+                        showBatchMenu = false
+                        haptics.confirm()
+                        onSetAllLocked(true)
+                        scope.launch {
+                          snackbarHostState.showSnackbar("已固定全部课程成绩")
+                        }
+                      },
+                    )
+                    if (priorCredits > 0.0) {
+                      DropdownMenuItem(
+                        text = { Text("一键清零历史基线（仅算列表内课程）") },
+                        onClick = {
+                          showBatchMenu = false
+                          haptics.confirm()
+                          onUpdatePrior(0.0, 0.0)
+                          scope.launch {
+                            snackbarHostState.showSnackbar("已清零历史已修学分基线")
+                          }
+                        },
+                      )
+                    }
+                    if (courses.isNotEmpty()) {
+                      DropdownMenuItem(
+                        text = { Text("清空全部成绩列表", color = MaterialTheme.colorScheme.error) },
+                        onClick = {
+                          showBatchMenu = false
+                          haptics.reject()
+                          val cleared = onClearAllCourses()
+                          if (cleared.isNotEmpty()) {
+                            scope.launch {
+                              val res = snackbarHostState.showSnackbar(
+                                message = "已清空 ${cleared.size} 门课程成绩",
+                                actionLabel = "撤销",
+                                duration = SnackbarDuration.Short,
+                              )
+                              if (res == SnackbarResult.ActionPerformed) {
+                                haptics.confirm()
+                                onRestoreCourses(cleared)
+                              }
+                            }
+                          }
+                        },
+                      )
+                    }
+                  }
+                }
+                Box(
+                  contentAlignment = Alignment.Center,
+                  modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .bounceClick(
+                      pressedScale = 0.90f,
+                      haptic = AppleHapticType.CONFIRM,
+                      onClick = onOpenSettings,
+                    ),
+                ) {
+                  Icon(
+                    Icons.Rounded.Settings,
+                    contentDescription = "偏好与工具中心",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(19.dp),
+                  )
+                }
               }
             }
           }
         }
 
-        // Hero GPA Dashboard (solid elevated Apple surface with subtle top primary tint — zero glass-on-glass)
+        // Hero GPA Dashboard
         item {
           val heroShape = RoundedCornerShape(24.dp)
           val primary = MaterialTheme.colorScheme.primary
@@ -244,7 +407,7 @@ fun GpaScreen(
                   Spacer(Modifier.height(2.dp))
                   Row(verticalAlignment = Alignment.Bottom) {
                     Text(
-                      text = "%.2f".format(summary.cumulativeGpa),
+                      text = "%.2f".format(totalSummary.cumulativeGpa),
                       style = MaterialTheme.typography.displaySmall.tabularNumbers(),
                       fontWeight = FontWeight.ExtraBold,
                       color = MaterialTheme.colorScheme.onSurface,
@@ -264,7 +427,11 @@ fun GpaScreen(
                     color = primary,
                   ) {
                     Text(
-                      text = "本学期 %.2f".format(summary.semesterGpa),
+                      text = if (activeSemesterKey != null) {
+                        "${activeSemesterKey.ifBlank { "未分期" }} %.2f".format(activeViewSummary.semesterGpa)
+                      } else {
+                        "列表绩点 %.2f".format(totalSummary.semesterGpa)
+                      },
                       style = MaterialTheme.typography.labelLarge.tabularNumbers(),
                       fontWeight = FontWeight.Bold,
                       color = MaterialTheme.colorScheme.onPrimary,
@@ -273,7 +440,7 @@ fun GpaScreen(
                   }
                   Spacer(Modifier.height(6.dp))
                   Text(
-                    text = "加权均分 %.1f".format(summary.weightedAverageScore),
+                    text = "加权均分 %.1f".format(activeViewSummary.weightedAverageScore),
                     style = MaterialTheme.typography.labelMedium.tabularNumbers(),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                   )
@@ -284,20 +451,52 @@ fun GpaScreen(
               AppleHairlineDivider(startIndent = 0.dp, endIndent = 0.dp, alpha = 0.45f)
               Spacer(Modifier.height(10.dp))
 
-              Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                  Icons.AutoMirrored.Rounded.TrendingUp,
-                  contentDescription = null,
-                  modifier = Modifier.size(17.dp),
-                  tint = primary,
-                )
-                Spacer(Modifier.width(7.dp))
-                Text(
-                  text = summary.standingHint,
-                  style = MaterialTheme.typography.bodySmall,
-                  fontWeight = FontWeight.Medium,
-                  color = MaterialTheme.colorScheme.onSurface,
-                )
+              Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+              ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                  Icon(
+                    Icons.AutoMirrored.Rounded.TrendingUp,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = primary,
+                  )
+                  Spacer(Modifier.width(7.dp))
+                  Text(
+                    text = totalSummary.standingHint,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                  )
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                  shape = CircleShape,
+                  color = primary.copy(alpha = if (isDark) 0.24f else 0.12f),
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .bounceClick(
+                      pressedScale = 0.94f,
+                      haptic = AppleHapticType.TAP,
+                      onClick = { showTargetDialog = true },
+                    ),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  ) {
+                    Icon(Icons.Rounded.Flag, null, tint = primary, modifier = Modifier.size(14.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = "目标反推",
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Bold,
+                      color = primary,
+                    )
+                  }
+                }
               }
             }
           }
@@ -367,14 +566,14 @@ fun GpaScreen(
               ) {
                 Column(modifier = Modifier.weight(1f)) {
                   Text(
-                    text = "历史已修成绩基线（如大一全年）",
+                    text = "历史已修成绩基线（若已导入全部学期可填 0）",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                   )
                   Spacer(Modifier.height(2.dp))
                   Text(
-                    text = "已修 ${GpaCalculator.formatCredit(priorCredits)} 学分 · 已有 GPA %.2f · 总计 ${GpaCalculator.formatCredit(summary.totalCredits)} 学分".format(
+                    text = "基线 ${GpaCalculator.formatCredit(priorCredits)} 学分 · GPA %.2f · 总计 ${GpaCalculator.formatCredit(totalSummary.totalCredits)} 学分".format(
                       priorGpa,
                     ),
                     style = MaterialTheme.typography.bodySmall.tabularNumbers(),
@@ -401,18 +600,102 @@ fun GpaScreen(
           }
         }
 
-        // Section Header + Tactile Import Pills
+        // Multi-Semester Breakdown Pills (auto-shown when grades carry semester tags)
+        if (hasMultipleSemesters) {
+          item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(
+                text = "按学期分组查看",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onBackground,
+              )
+              FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+              ) {
+                GpaModePill(
+                  label = "全部 (${courses.size}门 · %.2f)".format(totalSummary.semesterGpa),
+                  selected = activeSemesterKey == null,
+                  onClick = { selectedSemesterFilter = null },
+                )
+                semesterGroups.forEach { group ->
+                  GpaModePill(
+                    label = "${group.displayLabel} (%.2f)".format(group.summary.semesterGpa),
+                    selected = activeSemesterKey == group.semesterKey,
+                    onClick = {
+                      selectedSemesterFilter = if (activeSemesterKey == group.semesterKey) null else group.semesterKey
+                    },
+                  )
+                }
+              }
+            }
+          }
+        }
+
+        // Section Header + Tactile Import & Sort Controls
         item {
           Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-              text = if (summary.excludedCourseCount > 0) {
-                "本学期课程 (${courses.size}门 · 计绩点${GpaCalculator.formatCredit(summary.gpaCredits)}学分 · ${summary.excludedCourseCount}门不计绩点)"
-              } else {
-                "本学期课程 (${courses.size}门 · ${GpaCalculator.formatCredit(summary.semesterCredits)}学分)"
-              },
-              style = MaterialTheme.typography.titleMedium.tabularNumbers(),
-              color = MaterialTheme.colorScheme.onBackground,
-            )
+            Row(
+              modifier = Modifier.fillMaxWidth(),
+              horizontalArrangement = Arrangement.SpaceBetween,
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              Text(
+                text = if (activeViewSummary.excludedCourseCount > 0) {
+                  "课程明细 (${visibleCourses.size}门 · 计绩点${GpaCalculator.formatCredit(activeViewSummary.gpaCredits)}学分 · ${activeViewSummary.excludedCourseCount}门不计)"
+                } else {
+                  "课程明细 (${visibleCourses.size}门 · ${GpaCalculator.formatCredit(activeViewSummary.semesterCredits)}学分)"
+                },
+                style = MaterialTheme.typography.titleMedium.tabularNumbers(),
+                color = MaterialTheme.colorScheme.onBackground,
+                modifier = Modifier.weight(1f),
+              )
+
+              Box {
+                Surface(
+                  shape = CircleShape,
+                  color = MaterialTheme.colorScheme.surfaceContainerLow,
+                  modifier = Modifier
+                    .clip(CircleShape)
+                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), CircleShape)
+                    .bounceClick(
+                      pressedScale = 0.94f,
+                      haptic = AppleHapticType.TICK,
+                      onClick = { showSortMenu = true },
+                    ),
+                ) {
+                  Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                  ) {
+                    Icon(Icons.AutoMirrored.Rounded.Sort, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                      text = sortOption.label,
+                      style = MaterialTheme.typography.labelSmall,
+                      fontWeight = FontWeight.Medium,
+                    )
+                  }
+                }
+                DropdownMenu(expanded = showSortMenu, onDismissRequest = { showSortMenu = false }) {
+                  GpaSortOption.entries.forEach { opt ->
+                    DropdownMenuItem(
+                      text = {
+                        Text(
+                          text = opt.label,
+                          fontWeight = if (opt == sortOption) FontWeight.Bold else FontWeight.Normal,
+                        )
+                      },
+                      onClick = {
+                        sortOptionName = opt.name
+                        showSortMenu = false
+                      },
+                    )
+                  }
+                }
+              }
+            }
+
             FlowRow(
               horizontalArrangement = Arrangement.spacedBy(8.dp),
               verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -495,10 +778,11 @@ fun GpaScreen(
           }
         }
 
-        items(courses, key = { it.id }) { course ->
+        items(visibleCourses, key = { it.id }) { course ->
           GpaCourseSliderCard(
             course = course,
             mode = mode,
+            showSemesterBadge = activeSemesterKey == null && course.semester.isNotBlank(),
             onEdit = {
               editingCourse = course
               showEditorDialog = true
@@ -551,7 +835,6 @@ fun GpaScreen(
         }
       }
 
-      // Subtle Top Edge Fade under transparent status bar when scrolled
       if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 8) {
         Box(
           modifier = Modifier
@@ -569,7 +852,6 @@ fun GpaScreen(
         )
       }
 
-      // Floating Liquid Glass Add Button
       LiquidGlassSurface(
         shape = CircleShape,
         elevation = if (isDark) 16.dp else 12.dp,
@@ -620,9 +902,22 @@ fun GpaScreen(
     )
   }
 
+  if (showTargetDialog) {
+    TargetGpaCalculatorDialog(
+      courses = courses,
+      mode = mode,
+      priorCredits = priorCredits,
+      priorGpa = priorGpa,
+      currentCumulativeGpa = totalSummary.cumulativeGpa,
+      onDismiss = { showTargetDialog = false },
+    )
+  }
+
   if (showEditorDialog) {
     GpaCourseEditorDialog(
       initial = editingCourse,
+      defaultSemester = activeSemesterKey.orEmpty(),
+      knownSemesters = knownSemesters,
       onDismiss = { showEditorDialog = false },
       onConfirm = { saved ->
         haptics.confirm()
@@ -631,6 +926,114 @@ fun GpaScreen(
       },
     )
   }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TargetGpaCalculatorDialog(
+  courses: List<GpaCourse>,
+  mode: GpaMode,
+  priorCredits: Double,
+  priorGpa: Double,
+  currentCumulativeGpa: Double,
+  onDismiss: () -> Unit,
+) {
+  val defaultTarget = remember(mode, currentCumulativeGpa) {
+    val candidate = if (mode == GpaMode.LINEAR_5) 4.20 else 3.60
+    if (currentCumulativeGpa >= candidate) {
+      (currentCumulativeGpa + 0.10).coerceAtMost(mode.maxScale)
+    } else {
+      candidate
+    }
+  }
+  var targetText by remember { mutableStateOf("%.2f".format(defaultTarget)) }
+  var futureCreditsText by remember { mutableStateOf("20.0") }
+
+  val targetVal = targetText.toDoubleOrNull()?.coerceIn(0.0, mode.maxScale) ?: defaultTarget
+  val futureVal = futureCreditsText.toDoubleOrNull()?.coerceAtLeast(0.0) ?: 0.0
+  val advice = remember(courses, mode, priorCredits, priorGpa, targetVal, futureVal) {
+    GpaCalculator.calculateTargetAdvice(
+      courses = courses,
+      mode = mode,
+      priorCredits = priorCredits,
+      priorGpa = priorGpa,
+      targetGpa = targetVal,
+      futureCredits = futureVal,
+    )
+  }
+
+  val presets = if (mode == GpaMode.LINEAR_5) {
+    listOf("4.50 保研强线" to "4.50", "4.00 优秀奖学金" to "4.00", "3.50 良好" to "3.50")
+  } else {
+    listOf("3.70 保研强线" to "3.70", "3.50 校奖稳定" to "3.50", "3.20 良好进阶" to "3.20", "3.00 稳健达标" to "3.00")
+  }
+
+  AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text("目标 GPA 冲刺反推器", fontWeight = FontWeight.Bold) },
+    text = {
+      Column(
+        modifier = Modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+      ) {
+        Text(
+          text = "基于当前已录入成绩与基线（当前累计 %.2f），反推未来待修学分需要考到多少绩点。".format(currentCumulativeGpa),
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+          presets.forEach { (label, valStr) ->
+            AssistChip(
+              onClick = { targetText = valStr },
+              label = { Text(label) },
+            )
+          }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(
+            value = targetText,
+            onValueChange = { targetText = it },
+            label = { Text("目标总 GPA") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+          OutlinedTextField(
+            value = futureCreditsText,
+            onValueChange = { futureCreditsText = it },
+            label = { Text("后续待修学分") },
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+            singleLine = true,
+            modifier = Modifier.weight(1f),
+          )
+        }
+        Surface(
+          shape = RoundedCornerShape(14.dp),
+          color = if (advice.achievable) {
+            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.78f)
+          } else {
+            MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.78f)
+          },
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Text(
+            text = advice.message,
+            style = MaterialTheme.typography.bodyMedium.tabularNumbers(),
+            fontWeight = FontWeight.Medium,
+            color = if (advice.achievable) {
+              MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+              MaterialTheme.colorScheme.onErrorContainer
+            },
+            modifier = Modifier.padding(12.dp),
+          )
+        }
+      }
+    },
+    confirmButton = {
+      Button(onClick = onDismiss) { Text("知道了") }
+    },
+  )
 }
 
 @Composable
@@ -694,6 +1097,7 @@ private fun GpaModePill(
 private fun GpaCourseSliderCard(
   course: GpaCourse,
   mode: GpaMode,
+  showSemesterBadge: Boolean = false,
   onEdit: () -> Unit,
   onToggleLocked: () -> Unit,
   onToggleCountInGpa: () -> Unit,
@@ -767,11 +1171,12 @@ private fun GpaCourseSliderCard(
             color = if (course.countInGpa) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
           )
           Spacer(Modifier.height(2.dp))
+          val semPrefix = if (showSemesterBadge) "${course.semester} · " else ""
           Text(
             text = if (point != null) {
-              "${GpaCalculator.formatCredit(course.credit)} 学分 · 单科绩点 %.2f".format(point)
+              "$semPrefix${GpaCalculator.formatCredit(course.credit)} 学分 · 单科绩点 %.2f".format(point)
             } else {
-              "${GpaCalculator.formatCredit(course.credit)} 学分 · 不计入绩点"
+              "$semPrefix${GpaCalculator.formatCredit(course.credit)} 学分 · 不计入绩点"
             },
             style = MaterialTheme.typography.bodySmall.tabularNumbers(),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -820,7 +1225,6 @@ private fun GpaCourseSliderCard(
 
       Spacer(Modifier.height(8.dp))
 
-      // Status & quick toggles: Lock (fixed imported grade) + Count in GPA (elective toggle)
       FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -937,7 +1341,7 @@ private fun PriorBaselineDialog(
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "填入大一等已结课的总学分和当前绩点（填 0 表示仅看本学期）。",
+          text = "若已从教务导入全部学期的成绩，请将已修学分填为 0（点击下方「清零基线」即可），避免重复计算。",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -971,7 +1375,10 @@ private fun PriorBaselineDialog(
       }
     },
     dismissButton = {
-      TextButton(onClick = onDismiss) { Text("取消") }
+      Row {
+        TextButton(onClick = { onConfirm(0.0, 0.0) }) { Text("清零基线") }
+        TextButton(onClick = onDismiss) { Text("取消") }
+      }
     },
   )
 }
@@ -980,10 +1387,13 @@ private fun PriorBaselineDialog(
 @Composable
 private fun GpaCourseEditorDialog(
   initial: GpaCourse?,
+  defaultSemester: String,
+  knownSemesters: List<String>,
   onDismiss: () -> Unit,
   onConfirm: (GpaCourse) -> Unit,
 ) {
   var name by remember { mutableStateOf(initial?.name ?: "") }
+  var semesterText by remember { mutableStateOf(initial?.semester ?: defaultSemester) }
   var creditText by remember { mutableStateOf(GpaCalculator.formatCredit(initial?.credit ?: 3.0)) }
   var scoreText by remember { mutableStateOf((initial?.score ?: 85).toString()) }
   var countInGpa by remember { mutableStateOf(initial?.countInGpa ?: true) }
@@ -1014,6 +1424,24 @@ private fun GpaCourseEditorDialog(
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
+        OutlinedTextField(
+          value = semesterText,
+          onValueChange = { semesterText = it },
+          label = { Text("学年学期（选填）") },
+          placeholder = { Text("例如：2025-2026-1") },
+          singleLine = true,
+          modifier = Modifier.fillMaxWidth(),
+        )
+        if (knownSemesters.isNotEmpty()) {
+          FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            knownSemesters.take(6).forEach { sem ->
+              AssistChip(
+                onClick = { semesterText = sem },
+                label = { Text(sem) },
+              )
+            }
+          }
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedTextField(
             value = creditText,
@@ -1093,6 +1521,7 @@ private fun GpaCourseEditorDialog(
               isLocked = isLocked,
               countInGpa = countInGpa,
               officialGradePoint = initial?.officialGradePoint,
+              semester = semesterText.trim(),
             ),
           )
         },

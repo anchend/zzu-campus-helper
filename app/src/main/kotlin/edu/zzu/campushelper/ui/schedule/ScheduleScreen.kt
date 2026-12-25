@@ -31,23 +31,28 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.EventAvailable
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PersonOutline
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -61,7 +66,9 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -74,6 +81,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -84,7 +92,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import edu.zzu.campushelper.model.CourseItem
+import edu.zzu.campushelper.model.ExamItem
+import edu.zzu.campushelper.model.ZzuCampus
 import edu.zzu.campushelper.model.ZzuScheduleMeta
 import edu.zzu.campushelper.ui.apple.AppleHairlineDivider
 import edu.zzu.campushelper.ui.apple.AppleHapticType
@@ -97,8 +110,10 @@ import edu.zzu.campushelper.ui.theme.LocalIsDarkTheme
 import edu.zzu.campushelper.ui.theme.tabularNumbers
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.util.UUID
 
 private val CourseColorNames = listOf("郑大红", "眉湖青", "荷园绿", "银杏金", "图书馆紫", "科教蓝")
@@ -107,21 +122,33 @@ private val CourseColorNames = listOf("郑大红", "眉湖青", "荷园绿", "�
 fun ScheduleScreen(
   currentWeek: Int,
   semesterStartDateIso: String,
+  showWeekend: Boolean = true,
+  showNonCurrentWeekCourses: Boolean = false,
+  selectedCampus: ZzuCampus = ZzuCampus.MAIN,
   courses: List<CourseItem>,
+  exams: List<ExamItem> = emptyList(),
   onWeekChange: (Int) -> Unit,
   onSetSemesterStartDate: (String) -> Unit,
+  onToggleWeekend: (Boolean) -> Unit = {},
+  onToggleNonCurrentWeekCourses: (Boolean) -> Unit = {},
   onSaveCourse: (CourseItem) -> Unit,
   onDeleteCourse: (String) -> Unit,
+  onSaveExam: (ExamItem) -> Unit = {},
+  onDeleteExam: (String) -> Unit = {},
   onClearCourses: () -> Unit,
   onRestoreSamples: () -> Unit,
   onOpenPortalImport: () -> Unit,
-  onOpenThemePicker: () -> Unit,
+  onOpenExamImport: () -> Unit = {},
+  onOpenSettings: () -> Unit,
+  onCreateDdlFromCourse: (String) -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   var showAddDialog by remember { mutableStateOf(false) }
   var showClearConfirm by remember { mutableStateOf(false) }
   var showSemesterDateDialog by remember { mutableStateOf(false) }
-  var showWeekend by remember { mutableStateOf(true) }
+  var showExamManager by remember { mutableStateOf(false) }
+  var showExamEditor by remember { mutableStateOf(false) }
+  var editingExam by remember { mutableStateOf<ExamItem?>(null) }
   var editingCourse by remember { mutableStateOf<CourseItem?>(null) }
   var inspectedCourse by remember { mutableStateOf<CourseItem?>(null) }
   var showMenu by remember { mutableStateOf(false) }
@@ -131,14 +158,67 @@ fun ScheduleScreen(
   val haptics = rememberAppleHaptics()
   val isDark = LocalIsDarkTheme.current
   val bottomNavClearance = LocalBottomNavClearance.current
+  val lifecycleOwner = LocalLifecycleOwner.current
 
-  val todayDayOfWeek = LocalDate.now().dayOfWeek.value // 1..7
-  val nowTime = LocalTime.now()
+  var todayDate by remember { mutableStateOf(LocalDate.now()) }
+  var nowTime by remember { mutableStateOf(LocalTime.now()) }
+  DisposableEffect(lifecycleOwner) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        todayDate = LocalDate.now()
+        nowTime = LocalTime.now()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+  }
+
+  val todayDayOfWeek = todayDate.dayOfWeek.value
+  val sessionAnchorWeek = remember { currentWeek.coerceIn(1, 25) }
+  val realCurrentWeek = remember(semesterStartDateIso, todayDate) {
+    ZzuScheduleMeta.computeRealCurrentWeek(semesterStartDateIso, todayDate)
+  }
+  val maxDisplayWeek = remember(courses, exams, semesterStartDateIso, sessionAnchorWeek, todayDate) {
+    ZzuScheduleMeta.maxDisplayWeek(courses, exams, semesterStartDateIso, sessionAnchorWeek, todayDate)
+  }
+  val isViewingOtherWeek = realCurrentWeek != null && realCurrentWeek != currentWeek
+
+  val weekDatesForCurrent = remember(semesterStartDateIso, currentWeek, sessionAnchorWeek, todayDate) {
+    ZzuScheduleMeta.weekDatesOrFallback(semesterStartDateIso, currentWeek, sessionAnchorWeek, todayDate)
+  }
+  val weekExams = remember(exams, weekDatesForCurrent) {
+    val dateSet = weekDatesForCurrent.toSet()
+    exams.filter { it.parsedDate() in dateSet }
+      .sortedWith(compareBy({ it.dateIso }, { it.startTime }))
+  }
+  val hasWeekendExamThisWeek = remember(weekExams) {
+    weekExams.any { (it.parsedDate()?.dayOfWeek?.value ?: 1) >= 6 }
+  }
+  val soonExam = remember(exams, todayDate) {
+    exams.filter {
+      val d = it.daysUntil(todayDate)
+      d != null && d in 0L..7L
+    }.minWithOrNull(compareBy({ it.dateIso }, { it.startTime }))
+  }
+
   val activeWeekCourses = remember(courses, currentWeek) {
     courses.filter { it.isActiveInWeek(currentWeek) }
   }
-  val nextCourse = remember(activeWeekCourses, todayDayOfWeek) {
-    findNextCourse(activeWeekCourses, todayDayOfWeek, nowTime)
+  val inactiveWeekCourses = remember(courses, currentWeek, showNonCurrentWeekCourses) {
+    if (!showNonCurrentWeekCourses) {
+      emptyList()
+    } else {
+      courses.filterNot { it.isActiveInWeek(currentWeek) }
+    }
+  }
+
+  // Next class card strictly anchors to the REAL current week when configured, avoiding confusion while browsing ahead!
+  val realWeekForNextCard = realCurrentWeek ?: currentWeek
+  val realActiveCourses = remember(courses, realWeekForNextCard) {
+    courses.filter { it.isActiveInWeek(realWeekForNextCard) }
+  }
+  val nextCourse = remember(realActiveCourses, todayDayOfWeek, nowTime) {
+    findNextCourse(realActiveCourses, todayDayOfWeek, nowTime)
   }
 
   val dayToggleBg by animateColorAsState(
@@ -180,7 +260,7 @@ fun ScheduleScreen(
     ) {
       Spacer(Modifier.height(4.dp))
 
-      // Floating Liquid Glass Top Control Bar (fits comfortably on 360dp narrow screens & larger font scales)
+      // Floating Liquid Glass Top Control Bar
       Row(
         modifier = Modifier
           .fillMaxWidth()
@@ -222,7 +302,7 @@ fun ScheduleScreen(
               text = "第${currentWeek}周",
               style = MaterialTheme.typography.labelLarge.tabularNumbers(),
               fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onSurface,
+              color = if (isViewingOtherWeek) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
               maxLines = 1,
               softWrap = false,
               modifier = Modifier
@@ -242,7 +322,7 @@ fun ScheduleScreen(
                 .bounceClick(
                   pressedScale = 0.90f,
                   haptic = AppleHapticType.TICK,
-                  onClick = { onWeekChange(currentWeek + 1) },
+                  onClick = { onWeekChange((currentWeek + 1).coerceAtMost(maxDisplayWeek)) },
                 ),
             ) {
               Icon(
@@ -255,36 +335,67 @@ fun ScheduleScreen(
           }
         }
 
-        Spacer(Modifier.width(5.dp))
+        Spacer(Modifier.width(4.dp))
 
-        // Compact 7天 / 5天 Glass Pill
-        LiquidGlassSurface(
-          shape = CircleShape,
-          elevation = if (isDark) 8.dp else 6.dp,
-          blurRadius = 12.dp,
-          modifier = Modifier
-            .height(34.dp)
-            .bounceClick(
-              pressedScale = 0.94f,
-              haptic = AppleHapticType.TICK,
-              onClick = { showWeekend = !showWeekend },
-            ),
-        ) {
-          Box(
-            contentAlignment = Alignment.Center,
+        if (isViewingOtherWeek) {
+          val targetRealWeek = realCurrentWeek
+          // 1-Tap Return to Current Week Pill
+          Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
             modifier = Modifier
-              .fillMaxHeight()
-              .background(dayToggleBg)
-              .padding(horizontal = 8.dp),
+              .height(32.dp)
+              .clip(CircleShape)
+              .bounceClick(
+                pressedScale = 0.93f,
+                haptic = AppleHapticType.CONFIRM,
+                onClick = { onWeekChange(targetRealWeek) },
+              ),
           ) {
-            Text(
-              text = if (showWeekend) "7天" else "5天",
-              style = MaterialTheme.typography.labelSmall.tabularNumbers(),
-              fontWeight = FontWeight.SemiBold,
-              color = dayToggleFg,
-              maxLines = 1,
-              softWrap = false,
-            )
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier.padding(horizontal = 8.dp),
+            ) {
+              Text(
+                text = "回本周",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onPrimary,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
+          }
+        } else {
+          // Compact 7天 / 5天 Glass Pill
+          LiquidGlassSurface(
+            shape = CircleShape,
+            elevation = if (isDark) 8.dp else 6.dp,
+            blurRadius = 12.dp,
+            modifier = Modifier
+              .height(34.dp)
+              .bounceClick(
+                pressedScale = 0.94f,
+                haptic = AppleHapticType.TICK,
+                onClick = { onToggleWeekend(!showWeekend) },
+              ),
+          ) {
+            Box(
+              contentAlignment = Alignment.Center,
+              modifier = Modifier
+                .fillMaxHeight()
+                .background(dayToggleBg)
+                .padding(horizontal = 8.dp),
+            ) {
+              Text(
+                text = if (showWeekend) "7天" else "5天",
+                style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                fontWeight = FontWeight.SemiBold,
+                color = dayToggleFg,
+                maxLines = 1,
+                softWrap = false,
+              )
+            }
           }
         }
 
@@ -365,12 +476,12 @@ fun ScheduleScreen(
                 .bounceClick(
                   pressedScale = 0.90f,
                   haptic = AppleHapticType.CONFIRM,
-                  onClick = onOpenThemePicker,
+                  onClick = onOpenSettings,
                 ),
             ) {
               Icon(
-                Icons.Rounded.Palette,
-                contentDescription = "切换主题配色",
+                Icons.Rounded.Settings,
+                contentDescription = "偏好与工具中心",
                 tint = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.size(17.dp),
               )
@@ -396,6 +507,33 @@ fun ScheduleScreen(
                 )
               }
               DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
+                if (isViewingOtherWeek) {
+                  val targetRealWeek = realCurrentWeek
+                  DropdownMenuItem(
+                    text = { Text("回到真实本周（第${targetRealWeek}周）", fontWeight = FontWeight.SemiBold) },
+                    onClick = {
+                      showMenu = false
+                      haptics.confirm()
+                      onWeekChange(targetRealWeek)
+                    },
+                  )
+                }
+                DropdownMenuItem(
+                  text = { Text("考试安排管理（共 ${exams.size} 场）") },
+                  onClick = {
+                    showMenu = false
+                    haptics.tap()
+                    showExamManager = true
+                  },
+                )
+                DropdownMenuItem(
+                  text = { Text("导入教务 / 文本考试安排") },
+                  onClick = {
+                    showMenu = false
+                    haptics.tap()
+                    onOpenExamImport()
+                  },
+                )
                 DropdownMenuItem(
                   text = { Text("从教务系统 / 豫见郑大导入") },
                   onClick = {
@@ -408,7 +546,23 @@ fun ScheduleScreen(
                   onClick = {
                     showMenu = false
                     haptics.tick()
-                    showWeekend = !showWeekend
+                    onToggleWeekend(!showWeekend)
+                  },
+                )
+                DropdownMenuItem(
+                  text = {
+                    Text(
+                      if (showNonCurrentWeekCourses) {
+                        "隐藏非本周课程占位"
+                      } else {
+                        "显示非本周课程（浅灰占位）"
+                      },
+                    )
+                  },
+                  onClick = {
+                    showMenu = false
+                    haptics.tick()
+                    onToggleNonCurrentWeekCourses(!showNonCurrentWeekCourses)
                   },
                 )
                 DropdownMenuItem(
@@ -442,35 +596,143 @@ fun ScheduleScreen(
 
       Spacer(Modifier.height(8.dp))
 
-      // Elevated Solid Next Class Strip (no glass-on-glass, concentric corners)
+      // Elevated Solid Next Class Strip (anchored to real current week)
       NextClassCard(
         nextCourse = nextCourse,
         todayDayOfWeek = todayDayOfWeek,
         activeCount = activeWeekCourses.size,
+        isViewingOtherWeek = isViewingOtherWeek,
+        viewingWeek = currentWeek,
         onClick = { course -> inspectedCourse = course },
         onEmptyClick = onOpenPortalImport,
       )
 
       Spacer(Modifier.height(8.dp))
 
+      if (weekExams.isNotEmpty() || soonExam != null) {
+        ExamAlertBanner(
+          weekExams = weekExams,
+          soonExam = soonExam,
+          todayDate = todayDate,
+          onOpenManager = { showExamManager = true },
+          onJumpToExamWeek = { exam ->
+            val targetWeek = exam.parsedDate()?.let {
+              ZzuScheduleMeta.weekOfDate(semesterStartDateIso, it, sessionAnchorWeek, todayDate)
+            }
+            if (targetWeek != null) {
+              haptics.confirm()
+              onWeekChange(targetWeek)
+            } else {
+              showExamManager = true
+            }
+          },
+        )
+        Spacer(Modifier.height(8.dp))
+      }
+
       // Full-bleed Timetable Grid extending smoothly behind the floating capsule nav bar
       TimetableGrid(
-        courses = activeWeekCourses,
+        activeCourses = activeWeekCourses,
+        inactiveCourses = inactiveWeekCourses,
+        allCourses = courses,
+        weekExams = weekExams,
+        resolvedWeekDates = weekDatesForCurrent,
         currentWeek = currentWeek,
         semesterStartDateIso = semesterStartDateIso,
+        todayDate = todayDate,
         todayDayOfWeek = todayDayOfWeek,
-        dayCount = if (showWeekend) 7 else 5,
+        dayCount = if (showWeekend || hasWeekendExamThisWeek) 7 else 5,
         bottomClearance = bottomNavClearance,
         onCourseClick = { inspectedCourse = it },
+        onExamClick = { exam ->
+          haptics.tap()
+          editingExam = exam
+          showExamEditor = true
+        },
         modifier = Modifier.weight(1f),
       )
     }
   }
 
+  if (showExamManager) {
+    ExamManagerDialog(
+      exams = exams,
+      semesterStartDateIso = semesterStartDateIso,
+      todayDate = todayDate,
+      fallbackCurrentWeek = sessionAnchorWeek,
+      onDismiss = { showExamManager = false },
+      onOpenImport = {
+        showExamManager = false
+        onOpenExamImport()
+      },
+      onAddNew = {
+        showExamManager = false
+        editingExam = null
+        showExamEditor = true
+      },
+      onEdit = { exam ->
+        showExamManager = false
+        editingExam = exam
+        showExamEditor = true
+      },
+      onDelete = { exam ->
+        haptics.reject()
+        onDeleteExam(exam.id)
+        scope.launch {
+          val res = snackbarHostState.showSnackbar(
+            message = "已删除考试「${exam.courseName}」",
+            actionLabel = "撤销",
+            duration = SnackbarDuration.Short,
+          )
+          if (res == SnackbarResult.ActionPerformed) {
+            haptics.confirm()
+            onSaveExam(exam)
+          }
+        }
+      },
+      onJumpToWeek = { targetWeek ->
+        haptics.confirm()
+        onWeekChange(targetWeek)
+      },
+    )
+  }
+
+  if (showExamEditor) {
+    ExamEditorDialog(
+      initial = editingExam,
+      todayDate = todayDate,
+      onDismiss = {
+        showExamEditor = false
+        editingExam = null
+      },
+      onSave = { saved ->
+        haptics.confirm()
+        onSaveExam(saved)
+        showExamEditor = false
+        editingExam = null
+      },
+      onDelete = { deleted ->
+        haptics.reject()
+        onDeleteExam(deleted.id)
+        showExamEditor = false
+        editingExam = null
+      },
+    )
+  }
+
   inspectedCourse?.let { course ->
+    val isActiveThisWeek = course.isActiveInWeek(currentWeek)
     CourseDetailDialog(
       course = course,
+      isActiveThisWeek = isActiveThisWeek,
+      viewingWeek = currentWeek,
       onDismiss = { inspectedCourse = null },
+      onCreateDdl = {
+        haptics.confirm()
+        val courseName = course.name
+        inspectedCourse = null
+        onCreateDdlFromCourse(courseName)
+      },
       onEdit = {
         haptics.tap()
         inspectedCourse = null
@@ -500,6 +762,7 @@ fun ScheduleScreen(
   if (showAddDialog) {
     CourseEditorDialog(
       initial = editingCourse,
+      selectedCampus = selectedCampus,
       onDismiss = { showAddDialog = false },
       onConfirm = { saved ->
         haptics.confirm()
@@ -513,7 +776,7 @@ fun ScheduleScreen(
     AlertDialog(
       onDismissRequest = { showClearConfirm = false },
       title = { Text("清空全部 ${courses.size} 门课程？", fontWeight = FontWeight.Bold) },
-      text = { Text("清空后当前课表会被移除且无法自动恢复（仍可重新从教务系统导入或恢复示例课表）。") },
+      text = { Text("清空后当前课表会被移除（您仍可随时重新从教务系统导入、从 JSON 备份恢复或恢复示例课表）。") },
       confirmButton = {
         Button(
           colors = ButtonDefaults.buttonColors(
@@ -549,7 +812,7 @@ fun ScheduleScreen(
   }
 }
 
-private fun findNextCourse(
+internal fun findNextCourse(
   courses: List<CourseItem>,
   todayDayOfWeek: Int,
   nowTime: LocalTime,
@@ -558,8 +821,8 @@ private fun findNextCourse(
   val todayUpcoming = courses
     .filter { it.dayOfWeek == todayDayOfWeek }
     .filter {
-      val end = ZzuScheduleMeta.periodSlots.firstOrNull { slot -> slot.period == it.endPeriod }?.endTime
-      end == null || end.isAfter(nowTime)
+      val end = ZzuScheduleMeta.slotFor(it.endPeriod).endTime
+      end.isAfter(nowTime)
     }
     .minByOrNull { it.startPeriod }
   if (todayUpcoming != null) return todayUpcoming
@@ -577,6 +840,8 @@ private fun NextClassCard(
   nextCourse: CourseItem?,
   todayDayOfWeek: Int,
   activeCount: Int,
+  isViewingOtherWeek: Boolean,
+  viewingWeek: Int,
   onClick: (CourseItem) -> Unit,
   onEmptyClick: () -> Unit,
 ) {
@@ -611,7 +876,6 @@ private fun NextClassCard(
     color = MaterialTheme.colorScheme.surfaceContainerLow,
     tonalElevation = 0.dp,
   ) {
-    // Concentric padding: outer 18.dp - vertical 8.dp = inner badge 10.dp
     if (nextCourse == null) {
       Row(
         modifier = Modifier
@@ -627,7 +891,11 @@ private fun NextClassCard(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = "本周暂无课程 · 点击导入教务课表或右上角 + 添加",
+          text = if (isViewingOtherWeek) {
+            "正预览第${viewingWeek}周（共${activeCount}节）· 本周暂无待上课程"
+          } else {
+            "本周暂无课程 · 点击导入教务课表或右上角 + 添加"
+          },
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           maxLines = 1,
@@ -673,7 +941,8 @@ private fun NextClassCard(
         )
         Spacer(Modifier.width(8.dp))
         Text(
-          text = "${nextCourse.startPeriod}-${nextCourse.endPeriod}节 ${ZzuScheduleMeta.periodStartLabel(nextCourse.startPeriod)} · 共${activeCount}节",
+          text = "${nextCourse.startPeriod}-${nextCourse.endPeriod}节 ${ZzuScheduleMeta.periodStartLabel(nextCourse.startPeriod)} · " +
+            if (isViewingOtherWeek) "第${viewingWeek}周${activeCount}节" else "共${activeCount}节",
           fontSize = 10.5.sp,
           style = MaterialTheme.typography.labelSmall.tabularNumbers(),
           color = MaterialTheme.colorScheme.primary,
@@ -688,22 +957,39 @@ private fun NextClassCard(
 
 private data class PlacedCourseBlock(
   val course: CourseItem,
+  val isActive: Boolean,
   val laneIndex: Int,
   val laneCount: Int,
 )
 
-private fun layoutDayCourses(dayCourses: List<CourseItem>): List<PlacedCourseBlock> {
-  if (dayCourses.isEmpty()) return emptyList()
-  val sorted = dayCourses.sortedWith(compareBy<CourseItem> { it.startPeriod }.thenByDescending { it.endPeriod })
+private fun layoutDayCourses(
+  activeDayCourses: List<CourseItem>,
+  inactiveDayCourses: List<CourseItem>,
+): List<PlacedCourseBlock> {
+  // Hide inactive placeholders that strictly collide with an active course in the exact same period range
+  val visibleInactive = inactiveDayCourses
+    .distinctBy { "${it.name}|${it.startPeriod}-${it.endPeriod}" }
+    .filter { inactive ->
+      activeDayCourses.none { active ->
+        active.startPeriod <= inactive.endPeriod && active.endPeriod >= inactive.startPeriod
+      }
+    }
+  val tagged = activeDayCourses.map { it to true } + visibleInactive.map { it to false }
+  if (tagged.isEmpty()) return emptyList()
+  val sorted = tagged.sortedWith(
+    compareBy<Pair<CourseItem, Boolean>> { it.first.startPeriod }
+      .thenByDescending { it.second }
+      .thenByDescending { it.first.endPeriod },
+  )
   val result = mutableListOf<PlacedCourseBlock>()
-  var cluster = mutableListOf<CourseItem>()
+  var cluster = mutableListOf<Pair<CourseItem, Boolean>>()
   var clusterMaxEnd = -1
 
   fun flushCluster() {
     if (cluster.isEmpty()) return
     val laneEnds = mutableListOf<Int>()
-    val assigned = mutableListOf<Pair<CourseItem, Int>>()
-    for (c in cluster) {
+    val assigned = mutableListOf<Triple<CourseItem, Boolean, Int>>()
+    for ((c, active) in cluster) {
       var lane = laneEnds.indexOfFirst { it < c.startPeriod }
       if (lane == -1) {
         lane = laneEnds.size
@@ -711,21 +997,22 @@ private fun layoutDayCourses(dayCourses: List<CourseItem>): List<PlacedCourseBlo
       } else {
         laneEnds[lane] = c.endPeriod
       }
-      assigned.add(c to lane)
+      assigned.add(Triple(c, active, lane))
     }
     val totalLanes = laneEnds.size.coerceAtLeast(1)
-    for ((c, lane) in assigned) {
-      result.add(PlacedCourseBlock(c, lane, totalLanes))
+    for ((c, active, lane) in assigned) {
+      result.add(PlacedCourseBlock(c, active, lane, totalLanes))
     }
     cluster = mutableListOf()
     clusterMaxEnd = -1
   }
 
-  for (c in sorted) {
+  for (pair in sorted) {
+    val c = pair.first
     if (cluster.isNotEmpty() && c.startPeriod > clusterMaxEnd) {
       flushCluster()
     }
-    cluster.add(c)
+    cluster.add(pair)
     if (c.endPeriod > clusterMaxEnd) clusterMaxEnd = c.endPeriod
   }
   flushCluster()
@@ -734,22 +1021,31 @@ private fun layoutDayCourses(dayCourses: List<CourseItem>): List<PlacedCourseBlo
 
 @Composable
 private fun TimetableGrid(
-  courses: List<CourseItem>,
+  activeCourses: List<CourseItem>,
+  inactiveCourses: List<CourseItem>,
+  allCourses: List<CourseItem>,
+  weekExams: List<ExamItem>,
+  resolvedWeekDates: List<LocalDate>,
   currentWeek: Int,
   semesterStartDateIso: String,
+  todayDate: LocalDate,
   todayDayOfWeek: Int,
   dayCount: Int,
   bottomClearance: Dp,
   onCourseClick: (CourseItem) -> Unit,
+  onExamClick: (ExamItem) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val isDark = LocalIsDarkTheme.current
   val timeColumnWidth = 36.dp
   val verticalScroll = rememberScrollState()
-  val weekDates = remember(semesterStartDateIso, currentWeek) {
+  val weekDates = remember(semesterStartDateIso, currentWeek, weekExams, resolvedWeekDates) {
     ZzuScheduleMeta.weekDates(semesterStartDateIso, currentWeek)
+      ?: resolvedWeekDates.takeIf { weekExams.isNotEmpty() }
   }
-  val todayDate = LocalDate.now()
+  val maxPeriod = remember(allCourses, weekExams) {
+    ZzuScheduleMeta.maxDisplayPeriod(allCourses, weekExams)
+  }
   val gridShape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
   val cardSurface = MaterialTheme.colorScheme.surfaceContainerLow
   val cellHairline = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.22f else 0.30f)
@@ -777,14 +1073,17 @@ private fun TimetableGrid(
   ) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val dayColumnWidth = ((maxWidth - timeColumnWidth) / dayCount).coerceAtLeast(38.dp)
-      val placedCourses = remember(courses, dayCount) {
+      val placedCourses = remember(activeCourses, inactiveCourses, dayCount) {
         (1..dayCount).flatMap { day ->
-          layoutDayCourses(courses.filter { it.dayOfWeek == day })
+          layoutDayCourses(
+            activeDayCourses = activeCourses.filter { it.dayOfWeek == day },
+            inactiveDayCourses = inactiveCourses.filter { it.dayOfWeek == day },
+          )
         }
       }
 
       Column(modifier = Modifier.fillMaxSize()) {
-        // Compact Day Header Row (with optional calendar date when semester start date is set)
+        // Compact Day Header Row
         Row(
           modifier = Modifier
             .fillMaxWidth()
@@ -863,7 +1162,6 @@ private fun TimetableGrid(
 
         AppleHairlineDivider(startIndent = 8.dp, endIndent = 8.dp, alpha = 0.45f)
 
-        // Adaptive Period Grid scrolling cleanly behind the floating capsule navigation bar
         BoxWithConstraints(
           modifier = Modifier
             .weight(1f)
@@ -880,7 +1178,7 @@ private fun TimetableGrid(
             Row(modifier = Modifier.fillMaxWidth()) {
               // Left Period Labels
               Column(modifier = Modifier.width(timeColumnWidth)) {
-                for (period in 1..10) {
+                for (period in 1..maxPeriod) {
                   Box(
                     modifier = Modifier
                       .width(timeColumnWidth)
@@ -915,10 +1213,10 @@ private fun TimetableGrid(
               Box(
                 modifier = Modifier
                   .width(dayColumnWidth * dayCount)
-                  .height(periodHeight * 10),
+                  .height(periodHeight * maxPeriod),
               ) {
                 Column {
-                  for (period in 1..10) {
+                  for (period in 1..maxPeriod) {
                     Row {
                       for (day in 1..dayCount) {
                         val dateForCol = weekDates?.getOrNull(day - 1)
@@ -945,7 +1243,6 @@ private fun TimetableGrid(
                   }
                 }
 
-                // Subtle morning/afternoon (after period 4) and afternoon/evening (after period 8) indented hairlines
                 AppleHairlineDivider(
                   startIndent = 6.dp,
                   endIndent = 6.dp,
@@ -962,9 +1259,19 @@ private fun TimetableGrid(
                 placedCourses.forEach { placed ->
                   val course = placed.course
                   val dayOffset = (course.dayOfWeek - 1).coerceIn(0, dayCount - 1)
-                  val startP = course.startPeriod.coerceIn(1, 10)
-                  val span = (course.endPeriod - course.startPeriod + 1).coerceAtLeast(1)
-                  val blockColor = CourseColors[course.colorIndex.mod(CourseColors.size)]
+                  val startP = course.startPeriod.coerceIn(1, maxPeriod)
+                  val endP = course.endPeriod.coerceIn(startP, maxPeriod)
+                  val span = (endP - startP + 1).coerceAtLeast(1)
+                  val blockColor = if (placed.isActive) {
+                    CourseColors[course.colorIndex.mod(CourseColors.size)]
+                  } else {
+                    MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = if (isDark) 0.55f else 0.78f)
+                  }
+                  val fgColor = if (placed.isActive) {
+                    Color.White
+                  } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                  }
                   val innerSlotWidth = (dayColumnWidth - 2.dp) / placed.laneCount
                   val cardWidth = (innerSlotWidth - 1.5.dp).coerceAtLeast(18.dp)
                   val cardX = dayColumnWidth * dayOffset + 1.5.dp + innerSlotWidth * placed.laneIndex
@@ -980,13 +1287,23 @@ private fun TimetableGrid(
                       .height(periodHeight * span - 4.dp)
                       .clip(courseShape)
                       .background(blockColor)
-                      .background(
-                        brush = Brush.verticalGradient(
-                          colorStops = arrayOf(
-                            0.0f to Color.White.copy(alpha = 0.14f),
-                            0.45f to Color.Transparent,
-                          ),
-                        ),
+                      .then(
+                        if (placed.isActive) {
+                          Modifier.background(
+                            brush = Brush.verticalGradient(
+                              colorStops = arrayOf(
+                                0.0f to Color.White.copy(alpha = 0.14f),
+                                0.45f to Color.Transparent,
+                              ),
+                            ),
+                          )
+                        } else {
+                          Modifier.border(
+                            width = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                            shape = courseShape,
+                          )
+                        },
                       )
                       .bounceClick(
                         pressedScale = 0.945f,
@@ -1001,11 +1318,11 @@ private fun TimetableGrid(
                       verticalArrangement = Arrangement.SpaceBetween,
                     ) {
                       Text(
-                        text = course.name,
-                        color = Color.White,
+                        text = if (placed.isActive) course.name else "[非本周] ${course.name}",
+                        color = fgColor,
                         fontSize = if (placed.laneCount > 1) 9.5.sp else 10.5.sp,
                         lineHeight = if (placed.laneCount > 1) 11.sp else 12.5.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontWeight = if (placed.isActive) FontWeight.Bold else FontWeight.Medium,
                         maxLines = when {
                           span >= 3 -> 5
                           span == 2 -> 3
@@ -1015,7 +1332,7 @@ private fun TimetableGrid(
                       )
                       Text(
                         text = "@${course.location}",
-                        color = Color.White.copy(alpha = 0.92f),
+                        color = fgColor.copy(alpha = if (placed.isActive) 0.92f else 0.78f),
                         fontSize = if (placed.laneCount > 1) 8.5.sp else 9.5.sp,
                         lineHeight = if (placed.laneCount > 1) 10.sp else 11.sp,
                         maxLines = if (span >= 2) 2 else 1,
@@ -1024,14 +1341,108 @@ private fun TimetableGrid(
                     }
                   }
                 }
+
+                // Exact-time Exam Blocks overlaid at actual clock positions (never snapped to coarse periods)
+                if (weekExams.isNotEmpty()) {
+                  val totalGridHeight = periodHeight * maxPeriod
+                  weekExams.forEach { exam ->
+                    val examDate = exam.parsedDate() ?: return@forEach
+                    val colIdx = resolvedWeekDates.indexOf(examDate)
+                    if (colIdx !in 0 until dayCount) return@forEach
+                    val startT = exam.parsedStartTime() ?: return@forEach
+                    val endT = exam.parsedEndTime()?.takeIf { it.isAfter(startT) } ?: startT.plusHours(2)
+                    val startPos = ZzuScheduleMeta.timeToGridPosition(startT, maxPeriod)
+                    val endPos = ZzuScheduleMeta.timeToGridPosition(endT, maxPeriod)
+                    val spanRows = maxOf(0.9f, endPos - startPos)
+                    val examShape = RoundedCornerShape(10.dp)
+                    val examCardWidth = (dayColumnWidth - 3.dp).coerceAtLeast(22.dp)
+                    val cardHeight = (periodHeight * spanRows - 2.dp)
+                      .coerceAtLeast(42.dp)
+                      .coerceAtMost((totalGridHeight - 2.dp).coerceAtLeast(42.dp))
+                    val maxTopY = (totalGridHeight - cardHeight - 1.dp).coerceAtLeast(1.dp)
+                    val cardTopY = (periodHeight * startPos + 1.dp).coerceIn(1.dp, maxTopY)
+
+                    Box(
+                      modifier = Modifier
+                        .offset(
+                          x = dayColumnWidth * colIdx + 1.5.dp,
+                          y = cardTopY,
+                        )
+                        .width(examCardWidth)
+                        .height(cardHeight)
+                        .clip(examShape)
+                        .background(
+                          brush = Brush.verticalGradient(
+                            colors = listOf(Color(0xFFE53935), ExamAccentColor),
+                          ),
+                        )
+                        .border(1.dp, Color.White.copy(alpha = 0.55f), examShape)
+                        .bounceClick(
+                          pressedScale = 0.945f,
+                          haptic = AppleHapticType.CONFIRM,
+                          onClick = { onExamClick(exam) },
+                        )
+                        .padding(horizontal = 4.dp, vertical = 3.dp),
+                    ) {
+                      Box(
+                        modifier = Modifier
+                          .align(Alignment.TopEnd)
+                          .clip(RoundedCornerShape(4.dp))
+                          .background(Color.White.copy(alpha = 0.24f))
+                          .padding(horizontal = 3.dp, vertical = 1.dp),
+                      ) {
+                        Text(
+                          text = "考",
+                          color = Color.White,
+                          fontSize = 8.sp,
+                          lineHeight = 9.sp,
+                          fontWeight = FontWeight.ExtraBold,
+                        )
+                      }
+                      Column(
+                        modifier = Modifier
+                          .fillMaxHeight()
+                          .padding(end = 12.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                      ) {
+                        Text(
+                          text = exam.courseName,
+                          color = Color.White,
+                          fontSize = 10.sp,
+                          lineHeight = 11.5.sp,
+                          fontWeight = FontWeight.Bold,
+                          maxLines = 2,
+                          overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                          text = exam.timeRangeLabel(),
+                          color = Color.White.copy(alpha = 0.94f),
+                          fontSize = 8.5.sp,
+                          lineHeight = 10.sp,
+                          style = MaterialTheme.typography.labelSmall.tabularNumbers(),
+                          maxLines = 1,
+                        )
+                        val place = exam.locationWithSeat()
+                        if (place.isNotBlank()) {
+                          Text(
+                            text = place,
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 8.sp,
+                            lineHeight = 9.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                          )
+                        }
+                      }
+                    }
+                  }
+                }
               }
             }
 
-            // Bottom scroll tail ensures period 10 can always scroll clear above the floating glass capsule
             Spacer(Modifier.height(bottomClearance + 10.dp))
           }
 
-          // Top scroll Edge Fade (appears smoothly once scrolled)
           if (verticalScroll.value > 0) {
             Box(
               modifier = Modifier
@@ -1054,13 +1465,27 @@ private fun TimetableGrid(
 @Composable
 private fun CourseDetailDialog(
   course: CourseItem,
+  isActiveThisWeek: Boolean,
+  viewingWeek: Int,
   onDismiss: () -> Unit,
+  onCreateDdl: () -> Unit,
   onEdit: () -> Unit,
   onDelete: () -> Unit,
 ) {
   AlertDialog(
     onDismissRequest = onDismiss,
-    title = { Text(course.name, fontWeight = FontWeight.Bold) },
+    title = {
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(course.name, fontWeight = FontWeight.Bold)
+        if (!isActiveThisWeek) {
+          Text(
+            text = "第 $viewingWeek 周不上课（非本周课程占位）",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+          )
+        }
+      }
+    },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         DetailLine(Icons.Rounded.LocationOn, "上课地点：${course.location}")
@@ -1079,6 +1504,16 @@ private fun CourseDetailDialog(
         DetailLine(Icons.Rounded.School, "周次：$weekText · ${course.credit} 学分")
         if (course.teacher.isNotBlank()) {
           DetailLine(Icons.Rounded.PersonOutline, "授课教师：${course.teacher}")
+        }
+        Spacer(Modifier.height(4.dp))
+        OutlinedButton(
+          onClick = onCreateDdl,
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(Icons.Rounded.EventAvailable, contentDescription = null, modifier = Modifier.size(17.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("记该课作业 / 考试 DDL")
         }
       }
     },
@@ -1103,7 +1538,7 @@ private fun CourseDetailDialog(
 }
 
 @Composable
-private fun DetailLine(icon: androidx.compose.ui.graphics.vector.ImageVector, text: String) {
+private fun DetailLine(icon: ImageVector, text: String) {
   Row(verticalAlignment = Alignment.CenterVertically) {
     Icon(icon, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
     Spacer(Modifier.width(8.dp))
@@ -1115,11 +1550,13 @@ private fun DetailLine(icon: androidx.compose.ui.graphics.vector.ImageVector, te
 @Composable
 private fun CourseEditorDialog(
   initial: CourseItem?,
+  selectedCampus: ZzuCampus,
   onDismiss: () -> Unit,
   onConfirm: (CourseItem) -> Unit,
 ) {
+  val campusBuildings = remember(selectedCampus) { ZzuScheduleMeta.buildingsForCampus(selectedCampus) }
   var name by remember { mutableStateOf(initial?.name ?: "") }
-  var location by remember { mutableStateOf(initial?.location ?: "南核心教学楼 ") }
+  var location by remember { mutableStateOf(initial?.location ?: "${campusBuildings.first()} ") }
   var teacher by remember { mutableStateOf(initial?.teacher ?: "") }
   var dayOfWeek by remember { mutableIntStateOf(initial?.dayOfWeek ?: 1) }
   var startPeriod by remember { mutableIntStateOf(initial?.startPeriod ?: 1) }
@@ -1163,13 +1600,17 @@ private fun CourseEditorDialog(
           value = location,
           onValueChange = { location = it },
           label = { Text("上课教室") },
-          placeholder = { Text("例如：南核心教学楼 2-204") },
+          placeholder = { Text("例如：${campusBuildings.first()} 2-204") },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
-        Text("主校区常用教学楼快选：", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+          text = "${selectedCampus.label}常用教学楼快选：",
+          style = MaterialTheme.typography.labelSmall,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-          ZzuScheduleMeta.mainCampusBuildings.forEach { building ->
+          campusBuildings.forEach { building ->
             AssistChip(
               onClick = { location = "$building " },
               label = { Text(building, fontSize = 11.sp) },
@@ -1211,13 +1652,13 @@ private fun CourseEditorDialog(
             )
           }
         }
-        Text("节次（1-10节）：第 $startPeriod - $endPeriod 节", style = MaterialTheme.typography.labelMedium)
+        Text("节次（1-12节）：第 $startPeriod - $endPeriod 节", style = MaterialTheme.typography.labelMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
           OutlinedButton(
             onClick = {
-              val next = if (startPeriod >= 9) 1 else startPeriod + 2
+              val next = if (startPeriod >= 11) 1 else startPeriod + 2
               startPeriod = next
-              endPeriod = (next + 1).coerceAtMost(10)
+              endPeriod = (next + 1).coerceAtMost(12)
             },
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
           ) {
@@ -1225,7 +1666,7 @@ private fun CourseEditorDialog(
           }
           OutlinedButton(
             onClick = {
-              endPeriod = if (endPeriod >= 10 || endPeriod - startPeriod >= 3) startPeriod else endPeriod + 1
+              endPeriod = if (endPeriod >= 12 || endPeriod - startPeriod >= 3) startPeriod else endPeriod + 1
             },
             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
           ) {
@@ -1293,8 +1734,8 @@ private fun CourseEditorDialog(
               location = location.trim(),
               teacher = teacher.trim(),
               dayOfWeek = dayOfWeek,
-              startPeriod = startPeriod,
-              endPeriod = endPeriod.coerceAtLeast(startPeriod),
+              startPeriod = startPeriod.coerceIn(1, 12),
+              endPeriod = endPeriod.coerceIn(startPeriod.coerceIn(1, 12), 12),
               startWeek = startW,
               endWeek = endW,
               weekParity = parity,
@@ -1317,6 +1758,7 @@ private fun CourseEditorDialog(
   )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SemesterStartDateDialog(
   currentIso: String,
@@ -1328,26 +1770,42 @@ private fun SemesterStartDateDialog(
     LocalDate.now().with(DayOfWeek.MONDAY).minusWeeks((currentWeek - 1).coerceAtLeast(0).toLong()).toString()
   }
   var dateText by remember { mutableStateOf(currentIso.ifBlank { defaultMonday }) }
-  val isValid = remember(dateText) { runCatching { LocalDate.parse(dateText.trim()) }.isSuccess }
+  var showCalendarPicker by remember { mutableStateOf(false) }
+  val parsedDate = remember(dateText) { runCatching { LocalDate.parse(dateText.trim()) }.getOrNull() }
+  val isValid = parsedDate != null
 
   AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text("设置本学期第一周周一", fontWeight = FontWeight.Bold) },
     text = {
-      Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(
-          text = "填好后每次打开 App 都会按今天自动计算当前是第几周。",
+          text = "选定第一周任意一天会自动对齐到该周周一，之后每次打开 App 都会按真实日期自动计算周次。",
           style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        OutlinedButton(
+          onClick = { showCalendarPicker = true },
+          modifier = Modifier.fillMaxWidth(),
+          shape = RoundedCornerShape(12.dp),
+        ) {
+          Icon(Icons.Rounded.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(6.dp))
+          Text("打开日历点选开学日期")
+        }
         OutlinedTextField(
           value = dateText,
           onValueChange = { dateText = it },
           label = { Text("开学第一周日期 (YYYY-MM-DD)") },
           isError = !isValid,
-          supportingText = if (!isValid) {
+          supportingText = if (parsedDate == null) {
             { Text("请使用 YYYY-MM-DD 格式，如 2026-09-07") }
-          } else null,
+          } else {
+            val aligned = parsedDate.with(DayOfWeek.MONDAY)
+            if (aligned != parsedDate) {
+              { Text("将自动对齐到该周周一：$aligned") }
+            } else null
+          },
           singleLine = true,
           modifier = Modifier.fillMaxWidth(),
         )
@@ -1362,4 +1820,33 @@ private fun SemesterStartDateDialog(
       TextButton(onClick = onDismiss) { Text("取消") }
     },
   )
+
+  if (showCalendarPicker) {
+    val initialMillis = (parsedDate ?: LocalDate.now())
+      .atStartOfDay(ZoneOffset.UTC)
+      .toInstant()
+      .toEpochMilli()
+    val pickerState = rememberDatePickerState(initialSelectedDateMillis = initialMillis)
+    DatePickerDialog(
+      onDismissRequest = { showCalendarPicker = false },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            pickerState.selectedDateMillis?.let { millis ->
+              val picked = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+              dateText = picked.with(DayOfWeek.MONDAY).toString()
+            }
+            showCalendarPicker = false
+          },
+        ) {
+          Text("选定该周")
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { showCalendarPicker = false }) { Text("取消") }
+      },
+    ) {
+      DatePicker(state = pickerState)
+    }
+  }
 }

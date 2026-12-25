@@ -131,7 +131,17 @@ fun MapShopImportOverlay(
 
   fun openMapUrl(raw: String) {
     focusManager.clearFocus()
-    val u = raw.trim().let { if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it" }
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return
+    val u = when {
+      trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
+      trimmed.startsWith("http://", ignoreCase = true) -> "http://" + trimmed.substring(7)
+      Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:/|$))""").containsMatchIn(trimmed) -> {
+        message = "安全拦截：仅支持 http:// 或 https:// 地图网页地址"
+        return
+      }
+      else -> "https://$trimmed"
+    }
     mapUrl = u
     mapWebViewRef?.loadUrl(u)
   }
@@ -685,9 +695,11 @@ private fun MapBrowseWebView(
         setBackgroundColor(AndroidColor.WHITE)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
-        settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
         webViewClient = object : WebViewClient() {

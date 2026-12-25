@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <!-- 部分郑大校内老子系统重定向仍可能经过 HTTP 校内跳板 -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">zzu.edu.cn</domain>
+    </domain-config>
+</network-security-config>

@@ -44,6 +44,7 @@ import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentPaste
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Language
@@ -88,6 +89,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import edu.zzu.campushelper.data.PortalImportMode
 import edu.zzu.campushelper.data.ZzuPortalImporter
 import edu.zzu.campushelper.model.CourseItem
+import edu.zzu.campushelper.model.ExamItem
 import edu.zzu.campushelper.model.GpaCourse
 import edu.zzu.campushelper.model.ZzuScheduleMeta
 
@@ -95,10 +97,12 @@ import edu.zzu.campushelper.model.ZzuScheduleMeta
 @Composable
 fun PortalImportOverlay(
   mode: PortalImportMode,
+  hasSamplePriorBaseline: Boolean = false,
   onDismiss: () -> Unit,
   onImportCourses: (courses: List<CourseItem>, replaceExisting: Boolean) -> Unit = { _, _ -> },
   onSemesterStartDetected: (String) -> Unit = {},
-  onImportGrades: (grades: List<GpaCourse>, replaceExisting: Boolean) -> Unit = { _, _ -> },
+  onImportGrades: (grades: List<GpaCourse>, replaceExisting: Boolean, clearPriorBaseline: Boolean) -> Unit = { _, _, _ -> },
+  onImportExams: (exams: List<ExamItem>, replaceExisting: Boolean) -> Unit = { _, _ -> },
 ) {
   BackHandler {
     onDismiss()
@@ -120,6 +124,8 @@ fun PortalImportOverlay(
   var detectedSemesterStart by remember { mutableStateOf("") }
   val checkedCourseIds = remember { mutableStateMapOf<String, Boolean>() }
   var previewGrades by remember { mutableStateOf<List<GpaCourse>?>(null) }
+  var previewExams by remember { mutableStateOf<List<ExamItem>?>(null) }
+  var clearSamplePriorOnOverwrite by remember(hasSamplePriorBaseline) { mutableStateOf(hasSamplePriorBaseline) }
 
   val context = LocalContext.current
   val focusManager = LocalFocusManager.current
@@ -134,8 +140,16 @@ fun PortalImportOverlay(
 
   fun navigateToUrl(raw: String) {
     focusManager.clearFocus()
-    val target = raw.trim().let {
-      if (it.startsWith("http://") || it.startsWith("https://")) it else "https://$it"
+    val trimmed = raw.trim()
+    if (trimmed.isBlank()) return
+    val target = when {
+      trimmed.startsWith("https://", ignoreCase = true) -> "https://" + trimmed.substring(8)
+      trimmed.startsWith("http://", ignoreCase = true) -> "http://" + trimmed.substring(7)
+      Regex("""^[a-zA-Z][a-zA-Z0-9+.-]*:(?!\d+(?:/|$))""").containsMatchIn(trimmed) -> {
+        statusMessage = "安全拦截：仅支持访问 http:// 或 https:// 网页地址"
+        return
+      }
+      else -> "https://$trimmed"
     }
     urlInput = target
     statusMessage = null
@@ -152,33 +166,44 @@ fun PortalImportOverlay(
       if (text.isNullOrBlank()) {
         statusMessage = "未能读取文件内容，请确认为 UTF-8 编码的 HTML/CSV/TXT 文件"
       } else {
-        if (mode == PortalImportMode.COURSES) {
-          val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(text)
-          if (parsed.isEmpty()) {
-            statusMessage = "未在文件中识别出课程，请检查文件是否为教务课表网页或文本"
-          } else {
-            previewCourseSource = "本地文件解析"
-            detectedSemesterStart = ""
-            checkedCourseIds.clear()
-            parsed.forEach { checkedCourseIds[it.id] = true }
-            previewCourses = parsed
+        when (mode) {
+          PortalImportMode.COURSES -> {
+            val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(text)
+            if (parsed.isEmpty()) {
+              statusMessage = "未在文件中识别出课程，请检查文件是否为教务课表网页或文本"
+            } else {
+              previewCourseSource = "本地文件解析"
+              detectedSemesterStart = ""
+              checkedCourseIds.clear()
+              parsed.forEach { checkedCourseIds[it.id] = true }
+              previewCourses = parsed
+            }
           }
-        } else {
-          val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(text)
-          if (parsed.isEmpty()) {
-            statusMessage = "未在文件中识别出成绩，请检查文件是否包含课程名称、学分与成绩"
-          } else {
-            previewGrades = parsed
+          PortalImportMode.GRADES -> {
+            val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(text)
+            if (parsed.isEmpty()) {
+              statusMessage = "未在文件中识别出成绩，请检查文件是否包含课程名称、学分与成绩"
+            } else {
+              previewGrades = parsed
+            }
+          }
+          PortalImportMode.EXAMS -> {
+            val parsed = ZzuPortalImporter.parseExamsFromTextOrHtml(text)
+            if (parsed.isEmpty()) {
+              statusMessage = "未在文件中识别出考试安排，请确认包含科目名、日期（YYYY-MM-DD）与时间段（HH:mm-HH:mm）"
+            } else {
+              previewExams = parsed
+            }
           }
         }
       }
     }
   }
 
-  val titleText = if (mode == PortalImportMode.COURSES) {
-    "导入郑大教务 / 豫见郑大课表"
-  } else {
-    "导入郑大教务 / 豫见郑大成绩"
+  val titleText = when (mode) {
+    PortalImportMode.COURSES -> "导入郑大教务 / 豫见郑大课表"
+    PortalImportMode.GRADES -> "导入郑大教务 / 豫见郑大成绩"
+    PortalImportMode.EXAMS -> "导入郑大教务 / 文本考试安排"
   }
 
   Surface(
@@ -199,10 +224,27 @@ fun PortalImportOverlay(
             if (selectedTab == 0) {
               IconButton(
                 onClick = {
-                  runCatching {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(urlInput.trim())))
-                  }.onFailure {
-                    statusMessage = "无法打开系统浏览器，请检查网址格式"
+                  CookieManager.getInstance().removeAllCookies(null)
+                  CookieManager.getInstance().flush()
+                  webViewRef?.clearCache(true)
+                  webViewRef?.clearHistory()
+                  webViewRef?.loadUrl(ZzuPortalImporter.URL_ZZU_SECONDARY_PORTAL)
+                  statusMessage = "已清除内置浏览器的教务登录态（Cookie）与页面缓存"
+                },
+              ) {
+                Icon(Icons.Rounded.DeleteSweep, contentDescription = "清除内置浏览器教务登录态")
+              }
+              IconButton(
+                onClick = {
+                  val target = urlInput.trim()
+                  if (!target.startsWith("http://", ignoreCase = true) && !target.startsWith("https://", ignoreCase = true)) {
+                    statusMessage = "仅支持在浏览器打开 http:// 或 https:// 网址"
+                  } else {
+                    runCatching {
+                      context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(target)))
+                    }.onFailure {
+                      statusMessage = "无法打开系统浏览器，请检查网址格式"
+                    }
                   }
                 },
               ) {
@@ -389,29 +431,40 @@ fun PortalImportOverlay(
                 Button(
                   onClick = {
                     val wv = webViewRef ?: return@Button
-                    val js = if (mode == PortalImportMode.COURSES) {
-                      ZzuPortalImporter.COURSE_EXTRACT_JS
-                    } else {
-                      ZzuPortalImporter.GRADE_EXTRACT_JS
+                    val js = when (mode) {
+                      PortalImportMode.COURSES -> ZzuPortalImporter.COURSE_EXTRACT_JS
+                      PortalImportMode.GRADES -> ZzuPortalImporter.GRADE_EXTRACT_JS
+                      PortalImportMode.EXAMS -> ZzuPortalImporter.EXAM_EXTRACT_JS
                     }
                     wv.evaluateJavascript(js) { raw ->
-                      if (mode == PortalImportMode.COURSES) {
-                        val res = ZzuPortalImporter.parseExtractedCoursesResult(raw.orEmpty())
-                        if (res.courses.isEmpty()) {
-                          statusMessage = "未检测到课表：请先登录并点开「我的课表」等课表渲染完成后再点提取（提示：刷新一次课表页可触发官方 JSON 精准抓取）。"
-                        } else {
-                          previewCourseSource = res.sourceLabel
-                          detectedSemesterStart = res.semesterStartDateIso
-                          checkedCourseIds.clear()
-                          res.courses.forEach { checkedCourseIds[it.id] = true }
-                          previewCourses = res.courses
+                      when (mode) {
+                        PortalImportMode.COURSES -> {
+                          val res = ZzuPortalImporter.parseExtractedCoursesResult(raw.orEmpty())
+                          if (res.courses.isEmpty()) {
+                            statusMessage = "未检测到课表：请先登录并点开「我的课表」等课表渲染完成后再点提取（提示：刷新一次课表页可触发官方 JSON 精准抓取）。"
+                          } else {
+                            previewCourseSource = res.sourceLabel
+                            detectedSemesterStart = res.semesterStartDateIso
+                            checkedCourseIds.clear()
+                            res.courses.forEach { checkedCourseIds[it.id] = true }
+                            previewCourses = res.courses
+                          }
                         }
-                      } else {
-                        val parsed = ZzuPortalImporter.parseExtractedGradesJson(raw.orEmpty())
-                        if (parsed.isEmpty()) {
-                          statusMessage = "未检测到成绩表：请先登录并点开「我的成绩」后再提取；或点左侧「诊断」查看页面状态，也可改用「文本粘贴/文件导入」。"
-                        } else {
-                          previewGrades = parsed
+                        PortalImportMode.GRADES -> {
+                          val parsed = ZzuPortalImporter.parseExtractedGradesJson(raw.orEmpty())
+                          if (parsed.isEmpty()) {
+                            statusMessage = "未检测到成绩表：请先登录并点开「我的成绩」后再提取；或点左侧「诊断」查看页面状态，也可改用「文本粘贴/文件导入」。"
+                          } else {
+                            previewGrades = parsed
+                          }
+                        }
+                        PortalImportMode.EXAMS -> {
+                          val parsed = ZzuPortalImporter.parseExtractedExamsJson(raw.orEmpty())
+                          if (parsed.isEmpty()) {
+                            statusMessage = "未检测到考试表：请先登录教务并打开「我的考试 / 考试安排」后再提取，也可切到「文本粘贴/文件导入」直接粘贴考试通知。"
+                          } else {
+                            previewExams = parsed
+                          }
                         }
                       }
                     }
@@ -422,7 +475,11 @@ fun PortalImportOverlay(
                   Icon(Icons.Rounded.Download, contentDescription = null)
                   Spacer(Modifier.width(6.dp))
                   Text(
-                    text = if (mode == PortalImportMode.COURSES) "提取当前页课表" else "提取当前页成绩",
+                    text = when (mode) {
+                      PortalImportMode.COURSES -> "提取当前页课表"
+                      PortalImportMode.GRADES -> "提取当前页成绩"
+                      PortalImportMode.EXAMS -> "提取当前页考试"
+                    },
                     fontWeight = FontWeight.Bold,
                   )
                 }
@@ -443,10 +500,13 @@ fun PortalImportOverlay(
               Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("适用于「豫见郑大」复制文本或电脑教务导出的文件", fontWeight = FontWeight.SemiBold)
                 Text(
-                  text = if (mode == PortalImportMode.COURSES) {
-                    "每行一门课，支持网页复制或简写，例如：\n数据结构与算法  周一  1-2节  南核心教学楼2-204  王老师  4.0"
-                  } else {
-                    "可直接复制「豫见郑大」或教务成绩单表格粘贴到下方，例如：\n数据结构与算法  4.0  89\n大学物理  3.5  良好"
+                  text = when (mode) {
+                    PortalImportMode.COURSES ->
+                      "每行一门课，支持网页复制或简写，例如：\n数据结构与算法  周一  1-2节  南核心教学楼2-204  王老师  4.0"
+                    PortalImportMode.GRADES ->
+                      "可直接复制「豫见郑大」或教务成绩单表格粘贴到下方，例如：\n数据结构与算法  4.0  89\n大学物理  3.5  良好"
+                    PortalImportMode.EXAMS ->
+                      "每行一场考试，支持直接复制教务考试表或群通知，例如：\n计算机网络  2027-01-06  14:30-16:30  南核心教学楼3-201  18号\n操作系统原理  2027/01/08  08:30~10:30  中核1-302  座位07"
                   },
                   style = MaterialTheme.typography.bodySmall,
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -466,7 +526,15 @@ fun PortalImportOverlay(
             OutlinedTextField(
               value = pasteText,
               onValueChange = { pasteText = it },
-              label = { Text(if (mode == PortalImportMode.COURSES) "粘贴课表文本或 HTML" else "粘贴成绩单表格文本或 HTML") },
+              label = {
+                Text(
+                  when (mode) {
+                    PortalImportMode.COURSES -> "粘贴课表文本或 HTML"
+                    PortalImportMode.GRADES -> "粘贴成绩单表格文本或 HTML"
+                    PortalImportMode.EXAMS -> "粘贴考试安排表格、通知文本或 HTML"
+                  },
+                )
+              },
               modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -475,23 +543,34 @@ fun PortalImportOverlay(
             Button(
               enabled = pasteText.isNotBlank(),
               onClick = {
-                if (mode == PortalImportMode.COURSES) {
-                  val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(pasteText)
-                  if (parsed.isEmpty()) {
-                    statusMessage = "未解析出课程，请确认每行至少包含课程名与星期（如 周一 1-2节），或粘贴教务官方 JSON。"
-                  } else {
-                    previewCourseSource = "粘贴文本/JSON解析"
-                    detectedSemesterStart = ""
-                    checkedCourseIds.clear()
-                    parsed.forEach { checkedCourseIds[it.id] = true }
-                    previewCourses = parsed
+                when (mode) {
+                  PortalImportMode.COURSES -> {
+                    val parsed = ZzuPortalImporter.parseCoursesFromTextOrHtml(pasteText)
+                    if (parsed.isEmpty()) {
+                      statusMessage = "未解析出课程，请确认每行至少包含课程名与星期（如 周一 1-2节），或粘贴教务官方 JSON。"
+                    } else {
+                      previewCourseSource = "粘贴文本/JSON解析"
+                      detectedSemesterStart = ""
+                      checkedCourseIds.clear()
+                      parsed.forEach { checkedCourseIds[it.id] = true }
+                      previewCourses = parsed
+                    }
                   }
-                } else {
-                  val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(pasteText)
-                  if (parsed.isEmpty()) {
-                    statusMessage = "未解析出成绩，请确认每行包含课程名与分数/等级（如 88 或 良好）。"
-                  } else {
-                    previewGrades = parsed
+                  PortalImportMode.GRADES -> {
+                    val parsed = ZzuPortalImporter.parseGradesFromTextOrHtml(pasteText)
+                    if (parsed.isEmpty()) {
+                      statusMessage = "未解析出成绩，请确认每行包含课程名与分数/等级（如 88 或 良好）。"
+                    } else {
+                      previewGrades = parsed
+                    }
+                  }
+                  PortalImportMode.EXAMS -> {
+                    val parsed = ZzuPortalImporter.parseExamsFromTextOrHtml(pasteText)
+                    if (parsed.isEmpty()) {
+                      statusMessage = "未解析出考试安排，请确认每行包含科目名、日期（如 2027-01-06）与时间段（如 14:30-16:30）。"
+                    } else {
+                      previewExams = parsed
+                    }
                   }
                 }
               },
@@ -612,13 +691,87 @@ fun PortalImportOverlay(
     )
   }
 
+  previewExams?.let { list ->
+    AlertDialog(
+      onDismissRequest = { previewExams = null },
+      title = { Text("已识别 ${list.size} 场考试安排", fontWeight = FontWeight.Bold) },
+      text = {
+        LazyColumn(
+          modifier = Modifier.height(260.dp),
+          verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+          items(list, key = { it.id }) { exam ->
+            Surface(
+              shape = RoundedCornerShape(12.dp),
+              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              modifier = Modifier.fillMaxWidth(),
+            ) {
+              Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+              ) {
+                Text(exam.courseName, fontWeight = FontWeight.SemiBold)
+                Text(
+                  text = "${exam.dateIso} ${exam.timeRangeLabel()}",
+                  style = MaterialTheme.typography.bodySmall,
+                  color = MaterialTheme.colorScheme.primary,
+                )
+                val place = exam.locationWithSeat()
+                if (place.isNotBlank()) {
+                  Text(
+                    text = place,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                  )
+                }
+              }
+            }
+          }
+        }
+      },
+      confirmButton = {
+        Button(
+          onClick = {
+            onImportExams(list, true)
+            previewExams = null
+            onDismiss()
+          },
+        ) {
+          Text("覆盖导入")
+        }
+      },
+      dismissButton = {
+        Row {
+          TextButton(
+            onClick = {
+              onImportExams(list, false)
+              previewExams = null
+              onDismiss()
+            },
+          ) {
+            Text("追加导入")
+          }
+          TextButton(onClick = { previewExams = null }) { Text("取消") }
+        }
+      },
+    )
+  }
+
   previewGrades?.let { list ->
     val noGpaCount = list.count { !it.countInGpa }
+    val semCount = list.mapNotNull { it.semester.takeIf(String::isNotBlank) }.distinct().size
     AlertDialog(
       onDismissRequest = { previewGrades = null },
       title = {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text("已识别 ${list.size} 门成绩（默认锁定）", fontWeight = FontWeight.Bold)
+          Text(
+            text = if (semCount > 0) {
+              "已识别 ${list.size} 门成绩（含 $semCount 个学期）"
+            } else {
+              "已识别 ${list.size} 门成绩（默认锁定）"
+            },
+            fontWeight = FontWeight.Bold,
+          )
           Text(
             text = if (noGpaCount > 0) {
               "已自动识别 $noGpaCount 门不计绩点选修课 · 点任意行可切换是否计入绩点"
@@ -631,71 +784,104 @@ fun PortalImportOverlay(
         }
       },
       text = {
-        LazyColumn(
-          modifier = Modifier.height(280.dp),
-          verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          items(list, key = { it.id }) { g ->
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          if (hasSamplePriorBaseline) {
             Surface(
               shape = RoundedCornerShape(12.dp),
-              color = MaterialTheme.colorScheme.surfaceContainerLow,
+              color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.72f),
               modifier = Modifier
                 .fillMaxWidth()
-                .clickable {
-                  previewGrades = list.map {
-                    if (it.id == g.id) it.copy(countInGpa = !it.countInGpa) else it
-                  }
-                },
+                .clickable { clearSamplePriorOnOverwrite = !clearSamplePriorOnOverwrite },
             ) {
               Row(
-                modifier = Modifier
-                  .fillMaxWidth()
-                  .padding(10.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
               ) {
-                Column(modifier = Modifier.weight(1f)) {
-                  Text(g.name, fontWeight = FontWeight.SemiBold)
-                  Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                  ) {
-                    Text(
-                      text = "${g.credit} 学分",
-                      style = MaterialTheme.typography.bodySmall,
-                      color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Surface(
-                      shape = RoundedCornerShape(6.dp),
-                      color = if (g.countInGpa) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                      } else {
-                        MaterialTheme.colorScheme.surfaceContainerHigh
-                      },
+                Checkbox(
+                  checked = clearSamplePriorOnOverwrite,
+                  onCheckedChange = { clearSamplePriorOnOverwrite = it },
+                )
+                Text(
+                  text = "覆盖导入时同步清零初始示例基线（42学分 / 3.45），避免干扰真实总 GPA",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onTertiaryContainer,
+                )
+              }
+            }
+          }
+          LazyColumn(
+            modifier = Modifier.height(260.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+          ) {
+            items(list, key = { it.id }) { g ->
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier
+                  .fillMaxWidth()
+                  .clickable {
+                    previewGrades = list.map {
+                      if (it.id == g.id) it.copy(countInGpa = !it.countInGpa) else it
+                    }
+                  },
+              ) {
+                Row(
+                  modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                  horizontalArrangement = Arrangement.SpaceBetween,
+                  verticalAlignment = Alignment.CenterVertically,
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(g.name, fontWeight = FontWeight.SemiBold)
+                    Row(
+                      horizontalArrangement = Arrangement.spacedBy(6.dp),
+                      verticalAlignment = Alignment.CenterVertically,
                     ) {
+                      if (g.semester.isNotBlank()) {
+                        Text(
+                          text = g.semester,
+                          style = MaterialTheme.typography.labelSmall,
+                          color = MaterialTheme.colorScheme.primary,
+                        )
+                      }
                       Text(
-                        text = if (g.countInGpa) "计入绩点" else "不计绩点",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (g.countInGpa) {
-                          MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                          MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        text = "${g.credit} 学分",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                       )
+                      Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (g.countInGpa) {
+                          MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                          MaterialTheme.colorScheme.surfaceContainerHigh
+                        },
+                      ) {
+                        Text(
+                          text = if (g.countInGpa) "计入绩点" else "不计绩点",
+                          style = MaterialTheme.typography.labelSmall,
+                          color = if (g.countInGpa) {
+                            MaterialTheme.colorScheme.onSecondaryContainer
+                          } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                          },
+                          modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                      }
                     }
                   }
+                  Text(
+                    text = "${g.score} 分",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = if (g.countInGpa) {
+                      MaterialTheme.colorScheme.primary
+                    } else {
+                      MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                  )
                 }
-                Text(
-                  text = "${g.score} 分",
-                  style = MaterialTheme.typography.titleMedium,
-                  fontWeight = FontWeight.Bold,
-                  color = if (g.countInGpa) {
-                    MaterialTheme.colorScheme.primary
-                  } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                  },
-                )
               }
             }
           }
@@ -704,7 +890,7 @@ fun PortalImportOverlay(
       confirmButton = {
         Button(
           onClick = {
-            onImportGrades(list, true)
+            onImportGrades(list, true, hasSamplePriorBaseline && clearSamplePriorOnOverwrite)
             previewGrades = null
             onDismiss()
           },
@@ -716,7 +902,7 @@ fun PortalImportOverlay(
         Row {
           TextButton(
             onClick = {
-              onImportGrades(list, false)
+              onImportGrades(list, false, false)
               previewGrades = null
               onDismiss()
             },
@@ -802,7 +988,8 @@ private fun PortalWebView(
         settings.domStorageEnabled = true
         @Suppress("DEPRECATION")
         settings.databaseEnabled = true
-        settings.allowContentAccess = true
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
         settings.useWideViewPort = true
         settings.loadWithOverviewMode = true
         settings.builtInZoomControls = true
@@ -853,12 +1040,12 @@ private fun PortalWebView(
           ) {
             if (handler == null) return
             val failingUrl = error?.url.orEmpty()
-            val host = runCatching { Uri.parse(failingUrl).host.orEmpty() }.getOrDefault(failingUrl)
-            if (host.endsWith(".zzu.edu.cn") || host == "zzu.edu.cn") {
+            val host = runCatching { Uri.parse(failingUrl).host?.lowercase().orEmpty() }.getOrDefault("")
+            if (host.isNotBlank() && (host == "zzu.edu.cn" || host.endsWith(".zzu.edu.cn"))) {
               onSslErrorPrompt(host, handler)
             } else {
               handler.cancel()
-              onLoadError("安全拦截：$host 证书校验失败")
+              onLoadError("安全拦截：${host.ifBlank { "未知站点" }} 证书校验失败")
             }
           }
         }

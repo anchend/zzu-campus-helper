@@ -1,3 +1,7 @@
 <resources>
     <string name="app_name">郑大助手</string>
+    <string name="widget_schedule_label">郑大 · 今日课表</string>
+    <string name="widget_schedule_desc">在桌面直接查看今日课程、下一节课时间与上课教室</string>
+    <string name="widget_ddl_label">郑大 · DDL 倒计时</string>
+    <string name="widget_ddl_desc">在桌面追踪近期未完成作业、实验与期末考试倒计时</string>
 </resources>

@@ -1,0 +1,38 @@
+# Detekt static analysis configuration for ZzuCampus (baseline-friendly)
+build:
+  maxIssues: 0
+
+complexity:
+  active: true
+  LongMethod:
+    active: true
+    threshold: 120
+  LongParameterList:
+    active: true
+    functionThreshold: 12
+    constructorThreshold: 12
+  CyclomaticComplexMethod:
+    active: true
+    threshold: 25
+
+empty-blocks:
+  active: true
+  EmptyCatchBlock:
+    active: true
+    allowedExceptionNameRegex: "^(_|(ignore|expected).*)"
+
+exceptions:
+  active: true
+  SwallowedException:
+    active: true
+    ignoredExceptionNames:
+      - "ignored"
+      - "expected"
+      - "_"
+
+style:
+  active: true
+  MagicNumber:
+    active: false
+  MaxLineLength:
+    active: false

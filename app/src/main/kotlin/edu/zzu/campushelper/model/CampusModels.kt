@@ -15,8 +15,8 @@ data class CourseItem(
   val location: String,
   val teacher: String = "",
   val dayOfWeek: Int, // 1 = 周一 .. 7 = 周日
-  val startPeriod: Int, // 1..10
-  val endPeriod: Int, // 1..10
+  val startPeriod: Int, // 1..12
+  val endPeriod: Int, // 1..12
   val startWeek: Int = 1,
   val endWeek: Int = 18,
   val weekParity: Int = 0, // 0 = 全周, 1 = 单周, 2 = 双周
@@ -72,12 +72,41 @@ data class DdlItem(
   val courseName: String = "",
   val category: DdlCategory = DdlCategory.HOMEWORK,
   val dueDateIso: String, // YYYY-MM-DD
+  val dueTimeIso: String = "", // HH:mm（选填）
+  val location: String = "", // 选填：考场 / 提交平台
   val note: String = "",
   val isDone: Boolean = false,
 ) {
   fun daysRemaining(today: LocalDate = LocalDate.now()): Long {
     val due = runCatching { LocalDate.parse(dueDateIso) }.getOrElse { today }
     return ChronoUnit.DAYS.between(today, due)
+  }
+
+  fun effectiveDueTime(): String {
+    if (dueTimeIso.isNotBlank()) return dueTimeIso.trim()
+    val match = LEGACY_TIME_REGEX.find(note)
+    return match?.groupValues?.get(1).orEmpty()
+  }
+
+  fun displayNote(): String {
+    if (note.isBlank()) return ""
+    return note
+      .lineSequence()
+      .filterNot { line -> LEGACY_TIME_LINE_REGEX.matches(line.trim()) }
+      .joinToString("\n")
+      .trim()
+  }
+
+  fun dueMinuteOfDay(): Int {
+    val t = effectiveDueTime()
+    if (t.isBlank()) return 23 * 60 + 59
+    val parsed = ZzuScheduleMeta.parseFlexibleLocalTime(t) ?: return 23 * 60 + 59
+    return parsed.hour * 60 + parsed.minute
+  }
+
+  companion object {
+    private val LEGACY_TIME_REGEX = Regex("""截止时间\s*(\d{2}:\d{2})""")
+    private val LEGACY_TIME_LINE_REGEX = Regex("""^截止时间\s*\d{2}:\d{2}$""")
   }
 }
 
@@ -113,6 +142,7 @@ data class GpaCourse(
   val isLocked: Boolean = false,
   val countInGpa: Boolean = true,
   val officialGradePoint: Double? = null,
+  val semester: String = "",
 )
 
 data class GpaSummary(
@@ -124,6 +154,20 @@ data class GpaSummary(
   val excludedCourseCount: Int,
   val totalCredits: Double,
   val standingHint: String,
+)
+
+data class SemesterGpaGroup(
+  val semesterKey: String,
+  val displayLabel: String,
+  val courses: List<GpaCourse>,
+  val summary: GpaSummary,
+)
+
+data class TargetGpaAdvice(
+  val alreadyMet: Boolean,
+  val achievable: Boolean,
+  val requiredFutureGpa: Double,
+  val message: String,
 )
 
 object GpaCalculator {
@@ -233,6 +277,95 @@ object GpaCalculator {
       excludedCourseCount = excludedCount,
       totalCredits = round2(totalCredits),
       standingHint = standingHint,
+    )
+  }
+
+  fun groupBySemester(courses: List<GpaCourse>, mode: GpaMode): List<SemesterGpaGroup> {
+    if (courses.isEmpty()) return emptyList()
+    return courses
+      .groupBy { it.semester.trim() }
+      .entries
+      .sortedWith(
+        compareByDescending<Map.Entry<String, List<GpaCourse>>> { it.key.isNotBlank() }
+          .thenByDescending { it.key },
+      )
+      .map { (semKey, list) ->
+        val label = semKey.ifBlank { "当前 / 未分学期" }
+        SemesterGpaGroup(
+          semesterKey = semKey,
+          displayLabel = label,
+          courses = list,
+          summary = summarize(list, mode, priorCredits = 0.0, priorGpa = 0.0),
+        )
+      }
+  }
+
+  fun calculateTargetAdvice(
+    courses: List<GpaCourse>,
+    mode: GpaMode,
+    priorCredits: Double,
+    priorGpa: Double,
+    targetGpa: Double,
+    futureCredits: Double,
+  ): TargetGpaAdvice {
+    val safeTarget = targetGpa.coerceIn(0.0, mode.maxScale)
+    val safeFuture = futureCredits.coerceAtLeast(0.0)
+    val counted = courses.filter { it.credit > 0.0 && it.countInGpa }
+    val currentPoints = max(0.0, priorCredits) * priorGpa.coerceIn(0.0, mode.maxScale) +
+      counted.sumOf { (coursePoint(it, mode) ?: 0.0) * it.credit }
+    val currentCredits = max(0.0, priorCredits) + counted.sumOf { it.credit }
+    val currentGpa = if (currentCredits > 0.0) currentPoints / currentCredits else 0.0
+
+    if (currentCredits > 0.0 && currentGpa >= safeTarget) {
+      return TargetGpaAdvice(
+        alreadyMet = true,
+        achievable = true,
+        requiredFutureGpa = 0.0,
+        message = "当前累计绩点 %.2f 已达到目标 %.2f！继续稳住现有水准即可。".format(currentGpa, safeTarget),
+      )
+    }
+    if (safeFuture <= 0.0) {
+      return TargetGpaAdvice(
+        alreadyMet = false,
+        achievable = false,
+        requiredFutureGpa = mode.maxScale,
+        message = "请填写后续待修学分（如 18 学分），以测算拉升到 %.2f 所需的平均绩点。".format(safeTarget),
+      )
+    }
+    val neededPoints = safeTarget * (currentCredits + safeFuture) - currentPoints
+    val requiredGpa = (neededPoints / safeFuture).coerceAtLeast(0.0)
+    val roundedReq = round2(requiredGpa)
+    if (requiredGpa > mode.maxScale + 1e-6) {
+      val maxPossible = (currentPoints + safeFuture * mode.maxScale) / (currentCredits + safeFuture)
+      return TargetGpaAdvice(
+        alreadyMet = false,
+        achievable = false,
+        requiredFutureGpa = roundedReq,
+        message = "后续 %.1f 学分即便全部满绩（%.1f），累计绩点最高可达 %.2f；建议增加待修学分或适当调低阶段目标。".format(
+          safeFuture,
+          mode.maxScale,
+          round2(maxPossible),
+        ),
+      )
+    }
+    val scoreHint = when (mode) {
+      GpaMode.ZZU_4_STEP -> {
+        val bracket = zzu2024Thresholds.firstOrNull { it.second >= requiredGpa }
+        if (bracket != null) "（约对应郑大 ${bracket.first} 分 / ${bracket.second} 档及以上）" else ""
+      }
+      GpaMode.LINEAR_5 -> "（约对应加权均分 %.1f 分）".format((requiredGpa * 10.0 + 50.0).coerceIn(60.0, 100.0))
+      GpaMode.LINEAR_4 -> "（约对应加权均分 %.1f 分）".format((requiredGpa * 25.0).coerceIn(60.0, 100.0))
+    }
+    return TargetGpaAdvice(
+      alreadyMet = false,
+      achievable = true,
+      requiredFutureGpa = roundedReq,
+      message = "后续 %.1f 学分平均绩点需达到 %.2f %s，即可将总 GPA 拉升至 %.2f！".format(
+        safeFuture,
+        roundedReq,
+        scoreHint,
+        safeTarget,
+      ),
     )
   }
 
@@ -374,15 +507,52 @@ data class CanteenSpot(
 }
 
 @Serializable
+data class ExamItem(
+  val id: String,
+  val courseName: String,
+  val dateIso: String,
+  val startTime: String,
+  val endTime: String,
+  val location: String = "",
+  val seatNumber: String = "",
+  val note: String = "",
+) {
+  fun parsedDate(): LocalDate? = runCatching { LocalDate.parse(dateIso.trim()) }.getOrNull()
+
+  fun parsedStartTime(): LocalTime? = ZzuScheduleMeta.parseFlexibleLocalTime(startTime)
+
+  fun parsedEndTime(): LocalTime? = ZzuScheduleMeta.parseFlexibleLocalTime(endTime)
+
+  fun daysUntil(today: LocalDate = LocalDate.now()): Long? =
+    parsedDate()?.let { ChronoUnit.DAYS.between(today, it) }
+
+  fun timeRangeLabel(): String = "${startTime.trim()}-${endTime.trim()}"
+
+  fun locationWithSeat(): String = buildString {
+    if (location.isNotBlank()) append(location.trim())
+    if (seatNumber.isNotBlank()) {
+      if (isNotEmpty()) append(" · ")
+      append("座位 ").append(seatNumber.trim())
+    }
+  }
+}
+
+@Serializable
 data class CampusDataState(
-  val schemaVersion: Int = 4,
+  val schemaVersion: Int = 5,
   val currentWeek: Int = 15,
   val semesterStartDateIso: String = "",
+  val showWeekend: Boolean = true,
+  val showNonCurrentWeekCourses: Boolean = false,
   val selectedCampus: ZzuCampus = ZzuCampus.MAIN,
+  val excludeRecentCanteenDraws: Boolean = false,
+  val ddlReminderEnabled: Boolean = false,
+  val classReminderEnabled: Boolean = false,
   val themePalette: AppThemePalette = AppThemePalette.ZZU_CRIMSON,
   val themeMode: ThemeModeOption = ThemeModeOption.SYSTEM,
   val useDynamicColor: Boolean = false,
   val courses: List<CourseItem> = emptyList(),
+  val exams: List<ExamItem> = emptyList(),
   val ddls: List<DdlItem> = emptyList(),
   val gpaCourses: List<GpaCourse> = emptyList(),
   val gpaMode: GpaMode = GpaMode.ZZU_4_STEP,
@@ -390,7 +560,10 @@ data class CampusDataState(
   val priorGpa: Double = 3.45,
   val canteenSpots: List<CanteenSpot> = emptyList(),
   val recentDraws: List<String> = emptyList(),
-)
+) {
+  val hasSamplePriorBaseline: Boolean
+    get() = priorCredits == 42.0 && priorGpa == 3.45
+}
 
 data class PeriodSlot(
   val period: Int,
@@ -411,7 +584,34 @@ object ZzuScheduleMeta {
     "工程训练中心",
   )
 
-  // 郑州大学主校区作息时间（1-10节）
+  fun buildingsForCampus(campus: ZzuCampus): List<String> = when (campus) {
+    ZzuCampus.MAIN -> mainCampusBuildings
+    ZzuCampus.SOUTH -> listOf(
+      "南校区综合教学楼",
+      "南校区第一教学楼",
+      "南校区第二教学楼",
+      "南校区实验楼",
+      "南校区图书馆",
+      "南校区体育场",
+    )
+    ZzuCampus.NORTH -> listOf(
+      "北校区工学院楼",
+      "北校区主教学楼",
+      "北校区实验中心",
+      "北校区综合楼",
+      "北校区图书馆",
+      "北校区体育馆",
+    )
+    ZzuCampus.EAST -> listOf(
+      "东校区医学教学楼",
+      "东校区基础医学院楼",
+      "东校区护理学院楼",
+      "东校区实验中心",
+      "东校区图书馆",
+    )
+  }
+
+  // 郑州大学作息时间（1-10节常规 + 11-12节晚间扩展，杜绝越界）
   val periodSlots = listOf(
     PeriodSlot(1, LocalTime.of(8, 0), LocalTime.of(8, 50)),
     PeriodSlot(2, LocalTime.of(9, 0), LocalTime.of(9, 50)),
@@ -423,7 +623,40 @@ object ZzuScheduleMeta {
     PeriodSlot(8, LocalTime.of(17, 10), LocalTime.of(18, 0)),
     PeriodSlot(9, LocalTime.of(19, 0), LocalTime.of(19, 50)),
     PeriodSlot(10, LocalTime.of(20, 0), LocalTime.of(20, 50)),
+    PeriodSlot(11, LocalTime.of(21, 0), LocalTime.of(21, 45)),
+    PeriodSlot(12, LocalTime.of(21, 55), LocalTime.of(22, 40)),
   )
+
+  fun slotFor(period: Int): PeriodSlot =
+    periodSlots.firstOrNull { it.period == period }
+      ?: periodSlots[(period - 1).coerceIn(0, periodSlots.lastIndex)]
+
+  fun parseFlexibleLocalTime(raw: String): LocalTime? {
+    val clean = raw.trim().replace('：', ':')
+    if (clean.isBlank()) return null
+    val match = Regex("""^(\d{1,2}):(\d{2})(?::(\d{2}))?$""").matchEntire(clean) ?: return null
+    val hour = match.groupValues[1].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+    val minute = match.groupValues[2].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+    val second = match.groupValues[3].takeIf { it.isNotEmpty() }?.toIntOrNull()?.takeIf { it in 0..59 } ?: 0
+    return LocalTime.of(hour, minute, second)
+  }
+
+  fun maxDisplayPeriod(
+    courses: List<CourseItem>,
+    exams: List<ExamItem> = emptyList(),
+  ): Int {
+    val courseMax = courses.maxOfOrNull { it.endPeriod }?.coerceAtMost(12) ?: 10
+    val examMax = exams.maxOfOrNull { exam ->
+      val end = exam.parsedEndTime() ?: exam.parsedStartTime()?.plusHours(2)
+      when {
+        end == null -> 10
+        end.isAfter(LocalTime.of(21, 45)) -> 12
+        end.isAfter(LocalTime.of(20, 50)) -> 11
+        else -> 10
+      }
+    } ?: 10
+    return maxOf(10, courseMax, examMax)
+  }
 
   fun formatPeriodRange(startPeriod: Int, endPeriod: Int): String {
     val start = periodSlots.firstOrNull { it.period == startPeriod }?.startTime
@@ -440,6 +673,94 @@ object ZzuScheduleMeta {
   fun periodStartLabel(period: Int): String {
     val slot = periodSlots.firstOrNull { it.period == period } ?: return ""
     return "%02d:%02d".format(slot.startTime.hour, slot.startTime.minute)
+  }
+
+  fun computeRealCurrentWeek(
+    semesterStartDateIso: String,
+    today: LocalDate = LocalDate.now(),
+  ): Int? {
+    if (semesterStartDateIso.isBlank()) return null
+    val start = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull() ?: return null
+    val mondayStart = start.with(DayOfWeek.MONDAY)
+    val days = ChronoUnit.DAYS.between(mondayStart, today)
+    return (Math.floorDiv(days, 7L) + 1L).toInt().coerceIn(1, 25)
+  }
+
+  fun resolveMondayOfWeekOne(
+    semesterStartDateIso: String,
+    fallbackCurrentWeek: Int = 1,
+    today: LocalDate = LocalDate.now(),
+  ): LocalDate {
+    if (semesterStartDateIso.isNotBlank()) {
+      val parsed = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull()
+      if (parsed != null) return parsed.with(DayOfWeek.MONDAY)
+    }
+    return today.with(DayOfWeek.MONDAY).minusWeeks((fallbackCurrentWeek - 1).coerceIn(0, 24).toLong())
+  }
+
+  /**
+   * Computes the exact 1-based teaching/exam week for [date], or null if outside 1..25 or unconfigured
+   * (unless [fallbackCurrentWeek] is supplied to anchor unconfigured schedules around [today]).
+   */
+  fun weekOfDate(
+    semesterStartDateIso: String,
+    date: LocalDate,
+    fallbackCurrentWeek: Int? = null,
+    today: LocalDate = LocalDate.now(),
+  ): Int? {
+    val mondayStart = if (semesterStartDateIso.isNotBlank()) {
+      val start = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull() ?: return null
+      start.with(DayOfWeek.MONDAY)
+    } else if (fallbackCurrentWeek != null) {
+      resolveMondayOfWeekOne("", fallbackCurrentWeek, today)
+    } else {
+      return null
+    }
+    val days = ChronoUnit.DAYS.between(mondayStart, date)
+    val week = (Math.floorDiv(days, 7L) + 1L).toInt()
+    return week.takeIf { it in 1..25 }
+  }
+
+  /**
+   * Automatically extends the navigable week ceiling to cover final exam weeks.
+   */
+  fun maxDisplayWeek(
+    courses: List<CourseItem>,
+    exams: List<ExamItem>,
+    semesterStartDateIso: String,
+    fallbackCurrentWeek: Int? = null,
+    today: LocalDate = LocalDate.now(),
+  ): Int {
+    val maxCourseWeek = courses.flatMap { it.resolvedActiveWeeks() }.maxOrNull() ?: 18
+    val maxExamWeek = exams.mapNotNull { exam ->
+      exam.parsedDate()?.let { weekOfDate(semesterStartDateIso, it, fallbackCurrentWeek, today) }
+    }.maxOrNull() ?: 0
+    return maxOf(18, maxCourseWeek, maxExamWeek).coerceIn(18, 25)
+  }
+
+  /**
+   * Maps an exact clock time onto continuous 0-based grid row coordinates (0f..maxPeriods.toFloat())
+   * so exam blocks align with actual clock times instead of snapping to coarse class periods.
+   */
+  fun timeToGridPosition(time: LocalTime, maxPeriods: Int = 10): Float {
+    val slots = periodSlots.take(maxPeriods.coerceIn(1, periodSlots.size))
+    if (slots.isEmpty()) return 0f
+    if (!time.isAfter(slots.first().startTime)) return 0f
+    if (!time.isBefore(slots.last().endTime)) return slots.size.toFloat()
+
+    for (i in slots.indices) {
+      val slot = slots[i]
+      if (!time.isBefore(slot.startTime) && !time.isAfter(slot.endTime)) {
+        val totalMinutes = ChronoUnit.MINUTES.between(slot.startTime, slot.endTime).coerceAtLeast(1L)
+        val elapsed = ChronoUnit.MINUTES.between(slot.startTime, time).coerceIn(0L, totalMinutes)
+        return i + (elapsed.toFloat() / totalMinutes.toFloat())
+      }
+      val next = slots.getOrNull(i + 1)
+      if (next != null && time.isAfter(slot.endTime) && time.isBefore(next.startTime)) {
+        return (i + 1).toFloat()
+      }
+    }
+    return slots.size.toFloat()
   }
 
   /**
@@ -548,6 +869,21 @@ object ZzuScheduleMeta {
     val start = runCatching { LocalDate.parse(semesterStartDateIso.trim()) }.getOrNull() ?: return null
     val mondayStart = start.with(DayOfWeek.MONDAY)
     val weekStart = mondayStart.plusWeeks((week - 1).toLong())
+    return List(7) { offset -> weekStart.plusDays(offset.toLong()) }
+  }
+
+  /**
+   * 当尚未手动配置开学日期时，以 [anchorCurrentWeek] 与 [today] 反推各周日期，确保考试卡片仍能落到对应网格列。
+   */
+  fun weekDatesOrFallback(
+    semesterStartDateIso: String,
+    week: Int,
+    anchorCurrentWeek: Int,
+    today: LocalDate = LocalDate.now(),
+  ): List<LocalDate> {
+    weekDates(semesterStartDateIso, week)?.let { return it }
+    val mondayWeek1 = resolveMondayOfWeekOne("", anchorCurrentWeek, today)
+    val weekStart = mondayWeek1.plusWeeks((week - 1).toLong())
     return List(7) { offset -> weekStart.plusDays(offset.toLong()) }
   }
 }

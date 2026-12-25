@@ -1,6 +1,7 @@
 package edu.zzu.campushelper.data
 
 import edu.zzu.campushelper.model.CourseItem
+import edu.zzu.campushelper.model.ExamItem
 import edu.zzu.campushelper.model.GpaCourse
 import edu.zzu.campushelper.model.ZzuScheduleMeta
 import kotlinx.serialization.Serializable
@@ -13,11 +14,13 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
+import java.time.LocalDate
 import java.util.UUID
 
 enum class PortalImportMode {
   COURSES,
   GRADES,
+  EXAMS,
 }
 
 data class CourseExtractionResult(
@@ -56,6 +59,18 @@ private data class RawExtractedGrade(
   val score: Int = 85,
   val countInGpa: Boolean = true,
   val officialGradePoint: Double? = null,
+  val semester: String = "",
+)
+
+@Serializable
+private data class RawExtractedExam(
+  val courseName: String = "",
+  val dateIso: String = "",
+  val startTime: String = "",
+  val endTime: String = "",
+  val location: String = "",
+  val seatNumber: String = "",
+  val note: String = "",
 )
 
 object ZzuPortalImporter {
@@ -1107,7 +1122,7 @@ object ZzuPortalImporter {
             (joined.indexOf('学分') === -1 && joined.indexOf('成绩') === -1 && joined.indexOf('最终') === -1)) {
           return;
         }
-        var nameIdx = -1, creditIdx = -1, scoreIdx = -1, gpaIdx = -1, catIdx = -1;
+        var nameIdx = -1, creditIdx = -1, scoreIdx = -1, gpaIdx = -1, catIdx = -1, semIdx = -1, yearIdx = -1;
         var skipIdxMap = {};
         for (var i = 0; i < headers.length; i++) {
           var h = headers[i];
@@ -1115,6 +1130,8 @@ object ZzuPortalImporter {
           if (creditIdx === -1 && h.indexOf('学分') !== -1 && h.indexOf('绩点') === -1) creditIdx = i;
           if (gpaIdx === -1 && h.indexOf('绩点') !== -1 && h.indexOf('学分绩点') === -1) gpaIdx = i;
           if (catIdx === -1 && (h.indexOf('类别') !== -1 || h.indexOf('性质') !== -1 || h.indexOf('类型') !== -1)) catIdx = i;
+          if (semIdx === -1 && (h.indexOf('学年学期') !== -1 || h === '学期' || h === '开课学期' || h === '修读学期')) semIdx = i;
+          if (yearIdx === -1 && h === '学年') yearIdx = i;
           if (h.indexOf('绩点') !== -1 || h.indexOf('序号') !== -1 || h.indexOf('代码') !== -1 ||
               h.indexOf('编号') !== -1 || h.indexOf('学年') !== -1 || h.indexOf('学期') !== -1 || h.indexOf('学时') !== -1) {
             skipIdxMap[i] = true;
@@ -1167,14 +1184,23 @@ object ZzuPortalImporter {
             countInGpa = false;
           }
 
-          if (!seen[name + '_' + credit + '_' + score]) {
-            seen[name + '_' + credit + '_' + score] = true;
+          var semRaw = '';
+          if (yearIdx >= 0 && semIdx >= 0 && yearIdx !== semIdx && tds[yearIdx] && tds[semIdx]) {
+            semRaw = ((tds[yearIdx].innerText || '').trim() + '-' + (tds[semIdx].innerText || '').trim());
+          } else if (semIdx >= 0 && tds[semIdx]) {
+            semRaw = (tds[semIdx].innerText || '').trim();
+          }
+
+          var dedupeKey = semRaw + '_' + name + '_' + credit + '_' + score;
+          if (!seen[dedupeKey]) {
+            seen[dedupeKey] = true;
             results.push({
               name: name,
               credit: credit,
               score: score,
               countInGpa: countInGpa,
-              officialGradePoint: officialGp
+              officialGradePoint: officialGp,
+              semester: semRaw
             });
           }
         }
@@ -1226,12 +1252,12 @@ object ZzuPortalImporter {
 
     val colorByName = linkedMapOf<String, Int>()
     val items = rawList
-      .filter { it.name.isNotBlank() && it.dayOfWeek in 1..7 && it.startPeriod in 1..10 }
+      .filter { it.name.isNotBlank() && it.dayOfWeek in 1..7 && it.startPeriod in 1..12 }
       .map { item ->
         val cleanName = item.name.trim()
         val colorIdx = colorByName.getOrPut(cleanName) { colorByName.size % 6 }
-        val startP = item.startPeriod.coerceIn(1, 10)
-        val endP = item.endPeriod.coerceIn(startP, 10)
+        val startP = item.startPeriod.coerceIn(1, 12)
+        val endP = item.endPeriod.coerceIn(startP, 12)
         val exactWeeks = when {
           item.activeWeeks.isNotEmpty() -> item.activeWeeks.filter { it in 1..25 }.distinct().sorted()
           item.weeksLabel.isNotBlank() -> ZzuScheduleMeta.parseActiveWeeks(item.weeksLabel)
@@ -1281,6 +1307,29 @@ object ZzuPortalImporter {
   fun parseExtractedCoursesJson(rawResult: String): List<CourseItem> =
     parseExtractedCoursesResult(rawResult).courses
 
+  fun normalizeSemesterLabel(raw: String): String {
+    val s = raw.trim()
+    if (s.isBlank()) return ""
+    val m = SEMESTER_EXTRACT_REGEX.find(s)
+    if (m != null) {
+      val years = (m.groupValues[1].ifBlank { m.groupValues[3] }).replace(Regex("\\s+"), "")
+        .replace("~", "-").replace("～", "-").replace("/", "-")
+      val termRaw = (m.groupValues[2].ifBlank { m.groupValues[4] }).trim()
+      val term = when (termRaw) {
+        "1", "一", "秋", "上" -> "1"
+        "2", "二", "春", "下" -> "2"
+        "3", "三", "夏", "暑" -> "3"
+        else -> termRaw
+      }
+      return "$years-$term"
+    }
+    return s.replace(Regex("\\s+"), " ").take(24)
+  }
+
+  private val SEMESTER_EXTRACT_REGEX = Regex(
+    """(20\d{2}\s*[-~～/]\s*20\d{2})\s*(?:学年)?\s*[-()（）\s]*第?\s*([123一二三春夏秋上下])\s*学期?|(20\d{2}\s*[-~～/]\s*20\d{2})\s*[-()（）]\s*([123])""",
+  )
+
   fun parseExtractedGradesJson(rawResult: String): List<GpaCourse> {
     val unquoted = unquoteJsJson(rawResult)
     if (unquoted.isBlank() || unquoted == "null") return emptyList()
@@ -1298,6 +1347,7 @@ object ZzuPortalImporter {
           isLocked = true,
           countInGpa = item.countInGpa,
           officialGradePoint = item.officialGradePoint?.takeIf { it in 0.0..5.0 },
+          semester = normalizeSemesterLabel(item.semester),
         )
       }
   }
@@ -1801,8 +1851,15 @@ object ZzuPortalImporter {
 
     for (line in lines) {
       if (line.contains("课程名称") && line.contains("学分")) continue
-      val tokens = line.split(Regex("[\\t,，|]+|\\s{2,}")).map { it.trim() }.filter { it.isNotBlank() }
-        .ifEmpty { line.split(Regex("\\s+")).filter { it.isNotBlank() } }
+      val detectedSemMatch = SEMESTER_EXTRACT_REGEX.find(line)
+      val detectedSemester = detectedSemMatch?.value?.let(::normalizeSemesterLabel).orEmpty()
+      val lineWithoutSem = if (detectedSemMatch != null) {
+        line.removeRange(detectedSemMatch.range)
+      } else {
+        line
+      }
+      val tokens = lineWithoutSem.split(Regex("[\\t,，|]+|\\s{2,}")).map { it.trim() }.filter { it.isNotBlank() }
+        .ifEmpty { lineWithoutSem.split(Regex("\\s+")).filter { it.isNotBlank() } }
       if (tokens.size < 2) continue
 
       val excludedNameTokens = setOf(
@@ -1871,10 +1928,11 @@ object ZzuPortalImporter {
           isLocked = true,
           countInGpa = countInGpa,
           officialGradePoint = if (countInGpa) trailingPositiveGpa else null,
+          semester = detectedSemester,
         )
       }
     }
-    return out.distinctBy { "${it.name}|${it.credit}|${it.score}" }
+    return out.distinctBy { "${it.semester}|${it.name}|${it.credit}|${it.score}" }
   }
 
   private fun parseEamsHtmlSource(html: String): List<CourseItem> {
@@ -1993,5 +2051,239 @@ object ZzuPortalImporter {
       return runCatching { json.decodeFromString<String>(trimmed) }.getOrElse { trimmed }
     }
     return trimmed
+  }
+
+  /**
+   * 注入在教务系统「我的考试 / 考试安排」页面的提取脚本：
+   * 支持标准 HTML 表格、ElementUI/AntDesign 表格与卡片列表。
+   */
+  val EXAM_EXTRACT_JS: String = """
+    (function() {
+      try {
+        function collectDocs(doc, out) {
+          if (!doc || out.indexOf(doc) !== -1) return;
+          out.push(doc);
+          var iframes = doc.querySelectorAll('iframe, frame');
+          for (var i = 0; i < iframes.length; i++) {
+            try {
+              var inner = iframes[i].contentDocument || (iframes[i].contentWindow && iframes[i].contentWindow.document);
+              if (inner) collectDocs(inner, out);
+            } catch (e) {}
+          }
+        }
+        var docs = [];
+        collectDocs(document, docs);
+        var results = [];
+        var seen = {};
+        var dateRe = /(20\d{2})[\-\/\.年](\d{1,2})[\-\/\.月](\d{1,2})日?/;
+        var timeRe = /(\d{1,2}[:：]\d{2})\s*[\-~—至到]+\s*(\d{1,2}[:：]\d{2})/;
+        var seatRe = /(?:座位号?|座号|座次)\s*[:：]?\s*([A-Za-z0-9\-]+号?)/;
+
+        function pad2(n) { return (n < 10 ? '0' : '') + n; }
+        function normDate(m) { return m[1] + '-' + pad2(parseInt(m[2], 10)) + '-' + pad2(parseInt(m[3], 10)); }
+        function normTime(s) {
+          var p = s.replace('：', ':').split(':');
+          return pad2(parseInt(p[0], 10)) + ':' + pad2(parseInt(p[1], 10));
+        }
+        function pushExam(courseName, dateIso, startTime, endTime, location, seatNumber, note) {
+          var name = (courseName || '').replace(/\s+/g, ' ').trim();
+          if (!name || !dateIso || !startTime) return;
+          var key = name + '|' + dateIso + '|' + startTime;
+          if (seen[key]) return;
+          seen[key] = true;
+          results.push({
+            courseName: name,
+            dateIso: dateIso,
+            startTime: startTime,
+            endTime: endTime || startTime,
+            location: (location || '').replace(/\s+/g, ' ').trim(),
+            seatNumber: (seatNumber || '').replace(/\s+/g, ' ').trim(),
+            note: (note || '').replace(/\s+/g, ' ').trim()
+          });
+        }
+
+        for (var d = 0; d < docs.length; d++) {
+          var doc = docs[d];
+          var tables = doc.querySelectorAll('table');
+          for (var t = 0; t < tables.length; t++) {
+            var rows = tables[t].querySelectorAll('tr');
+            if (rows.length < 2) continue;
+            var colName = -1, colTime = -1, colLoc = -1, colSeat = -1, colNote = -1;
+            var headerCells = rows[0].querySelectorAll('th, td');
+            for (var c = 0; c < headerCells.length; c++) {
+              var h = (headerCells[c].innerText || '').trim();
+              if (colName < 0 && /(课程名|科目|考试课程|课程名称)/.test(h)) colName = c;
+              else if (colTime < 0 && /(考试时间|时间|日期)/.test(h)) colTime = c;
+              else if (colLoc < 0 && /(考场|地点|教室)/.test(h)) colLoc = c;
+              else if (colSeat < 0 && /(座位|座号|座次)/.test(h)) colSeat = c;
+              else if (colNote < 0 && /(备注|考试类型|方式)/.test(h)) colNote = c;
+            }
+            for (var r = 1; r < rows.length; r++) {
+              var cells = rows[r].querySelectorAll('td');
+              if (cells.length < 2) continue;
+              var texts = [];
+              for (var k = 0; k < cells.length; k++) texts.push((cells[k].innerText || '').trim());
+              var joined = texts.join(' ');
+              var dm = joined.match(dateRe);
+              var tm = joined.match(timeRe);
+              if (!dm || !tm) continue;
+              var nameVal = (colName >= 0 && texts[colName]) ? texts[colName] : texts.find(function(x) {
+                return x.length >= 2 && !dateRe.test(x) && !timeRe.test(x) && !/^\d+$/.test(x);
+              });
+              var locVal = (colLoc >= 0 && texts[colLoc]) ? texts[colLoc] : '';
+              var seatVal = (colSeat >= 0 && texts[colSeat]) ? texts[colSeat] : '';
+              if (!seatVal) {
+                var sm = joined.match(seatRe);
+                if (sm) seatVal = sm[1];
+              }
+              var noteVal = (colNote >= 0 && texts[colNote]) ? texts[colNote] : '';
+              pushExam(nameVal, normDate(dm), normTime(tm[1]), normTime(tm[2]), locVal, seatVal, noteVal);
+            }
+          }
+
+          if (results.length === 0) {
+            var cards = doc.querySelectorAll('.el-card, .ant-card, [class*="exam"], li');
+            for (var i = 0; i < cards.length; i++) {
+              var txt = (cards[i].innerText || '').trim();
+              if (txt.length < 10 || txt.length > 400) continue;
+              var cdm = txt.match(dateRe);
+              var ctm = txt.match(timeRe);
+              if (!cdm || !ctm) continue;
+              var lines = txt.split(/\r?\n/).map(function(x) { return x.trim(); }).filter(Boolean);
+              var cname = lines.find(function(x) { return x.length >= 2 && !dateRe.test(x) && !timeRe.test(x) && !/^(考试|考场|座位)/.test(x); }) || '';
+              var cseat = '';
+              var csm = txt.match(seatRe);
+              if (csm) cseat = csm[1];
+              var cloc = lines.find(function(x) { return /(教学楼|核|楼|室|场|馆|\d-\d{3})/.test(x) && x !== cname; }) || '';
+              pushExam(cname, normDate(cdm), normTime(ctm[1]), normTime(ctm[2]), cloc, cseat, '');
+            }
+          }
+        }
+        return JSON.stringify(results);
+      } catch (e) {
+        return '[]';
+      }
+    })();
+  """.trimIndent()
+
+  fun parseExtractedExamsJson(rawJsResult: String): List<ExamItem> {
+    val unquoted = unquoteJsJson(rawJsResult)
+    if (unquoted.isBlank() || unquoted == "null" || unquoted == "[]") return emptyList()
+    val rawList = runCatching {
+      json.decodeFromString<List<RawExtractedExam>>(unquoted)
+    }.getOrElse { emptyList() }
+    return rawList.mapNotNull { raw ->
+      val name = raw.courseName.trim()
+      val date = normalizeExamDate(raw.dateIso) ?: return@mapNotNull null
+      val start = normalizeExamTime(raw.startTime) ?: return@mapNotNull null
+      val end = normalizeExamTime(raw.endTime) ?: start
+      if (name.isBlank()) return@mapNotNull null
+      ExamItem(
+        id = "exam_${UUID.randomUUID().toString().take(8)}",
+        courseName = name,
+        dateIso = date,
+        startTime = start,
+        endTime = end,
+        location = raw.location.trim(),
+        seatNumber = raw.seatNumber.trim(),
+        note = raw.note.trim(),
+      )
+    }.distinctBy { "${it.courseName}|${it.dateIso}|${it.startTime}" }
+      .sortedWith(compareBy({ it.dateIso }, { it.startTime }))
+  }
+
+  /**
+   * 解析粘贴的考试安排文本或 HTML（支持教务系统表格复制、豫见郑大文本、班级群通知）。
+   */
+  fun parseExamsFromTextOrHtml(rawText: String): List<ExamItem> {
+    val cleaned = if (rawText.contains("<tr", ignoreCase = true) || rawText.contains("<td", ignoreCase = true)) {
+      stripHtmlTableToLines(rawText)
+    } else {
+      rawText
+    }
+    val dateRegex = Regex("""(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?""")
+    val timeRegex = Regex("""(\d{1,2}[:：]\d{2})\s*[-~—至到]+\s*(\d{1,2}[:：]\d{2})""")
+    val seatExplicitRegex = Regex("""(?:座位号?|座号|座次)\s*[:：]?\s*([A-Za-z0-9\-]+号?)""")
+    val trailingSeatRegex = Regex("""(?<![-\d:])(\d{1,3}号)(?!\d)""")
+
+    val results = mutableListOf<ExamItem>()
+    for (rawLine in cleaned.lines()) {
+      val line = rawLine.trim()
+      if (line.length < 8) continue
+      val dm = dateRegex.find(line) ?: continue
+      val tm = timeRegex.find(line) ?: continue
+
+      val year = dm.groupValues[1].toIntOrNull() ?: continue
+      val month = dm.groupValues[2].toIntOrNull() ?: continue
+      val day = dm.groupValues[3].toIntOrNull() ?: continue
+      val dateIso = runCatching { LocalDate.of(year, month, day).toString() }.getOrNull() ?: continue
+      val startTime = normalizeExamTime(tm.groupValues[1]) ?: continue
+      val endTime = normalizeExamTime(tm.groupValues[2]) ?: continue
+
+      val seatMatch = seatExplicitRegex.find(line) ?: trailingSeatRegex.find(line)
+      val seatNumber = seatMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+
+      // Split columns by tab/pipe/2+ spaces or single space fallback
+      val tokens = line.split(Regex("""[\t|｜]+|\s{2,}"""))
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+
+      val candidateTokens = if (tokens.size >= 2) {
+        tokens
+      } else {
+        line.split(Regex("""\s+""")).map { it.trim() }.filter { it.isNotBlank() }
+      }
+
+      val courseName = candidateTokens.firstOrNull { tok ->
+        tok.length >= 2 &&
+          !dateRegex.containsMatchIn(tok) &&
+          !timeRegex.containsMatchIn(tok) &&
+          !seatExplicitRegex.matches(tok) &&
+          !trailingSeatRegex.matches(tok) &&
+          !Regex("""^\d+$""").matches(tok) &&
+          !tok.matches(Regex("""^(第\d+周|周[一二三四五六日天]|闭卷|开卷|机考|笔试)$"""))
+      }?.trim() ?: continue
+
+      val remaining = candidateTokens.filter { tok ->
+        tok != courseName &&
+          !dateRegex.containsMatchIn(tok) &&
+          !timeRegex.containsMatchIn(tok) &&
+          (seatNumber.isBlank() || (!tok.contains(seatNumber) && !seatExplicitRegex.matches(tok)))
+      }
+
+      val noteKeywords = listOf("闭卷", "开卷", "机考", "笔试", "口试", "携带", "证件", "计算器")
+      val noteParts = remaining.filter { tok -> noteKeywords.any { tok.contains(it) } }
+      val locParts = remaining.filterNot { it in noteParts }
+        .filterNot { Regex("""^(第\d+周|周[一二三四五六日天]|\d+)$""").matches(it) }
+
+      results += ExamItem(
+        id = "exam_${UUID.randomUUID().toString().take(8)}",
+        courseName = courseName,
+        dateIso = dateIso,
+        startTime = startTime,
+        endTime = endTime,
+        location = locParts.joinToString(" "),
+        seatNumber = seatNumber,
+        note = noteParts.joinToString(" · "),
+      )
+    }
+    return results
+      .distinctBy { "${it.courseName}|${it.dateIso}|${it.startTime}" }
+      .sortedWith(compareBy({ it.dateIso }, { it.startTime }))
+  }
+
+  private fun normalizeExamDate(raw: String): String? {
+    val m = Regex("""(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?""").find(raw.trim()) ?: return null
+    val y = m.groupValues[1].toIntOrNull() ?: return null
+    val mo = m.groupValues[2].toIntOrNull() ?: return null
+    val d = m.groupValues[3].toIntOrNull() ?: return null
+    return runCatching { LocalDate.of(y, mo, d).toString() }.getOrNull()
+  }
+
+  private fun normalizeExamTime(raw: String): String? {
+    val m = Regex("""(\d{1,2})[:：](\d{2})""").find(raw.trim()) ?: return null
+    val h = m.groupValues[1].toIntOrNull()?.takeIf { it in 0..23 } ?: return null
+    val min = m.groupValues[2].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+    return "%02d:%02d".format(h, min)
   }
 }
